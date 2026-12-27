@@ -1,0 +1,10 @@
+{
+  "name": "CITY MAP — Open World",
+  "short_name": "CITY MAP",
+  "start_url": ".",
+  "scope": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#000000",
+  "theme_color": "#000000"
+}
