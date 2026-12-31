@@ -1,4 +1,5 @@
 import * as THREE from '../engine';
+import { MULTI } from '../net/multi';
 import type { Game } from '../Game';
 import { Character, randomOutfit } from '../entities/Character';
 import type { Edge } from '../world/WorldData';
@@ -32,7 +33,7 @@ export class Pedestrians {
   private tick = 0;
 
   constructor(private game: Game) {
-    for (let k = 0; k < PED_COUNT; k++) {
+    for (let k = 0; !MULTI && k < PED_COUNT; k++) {
       const ped: Ped = {
         char: new Character(randomOutfit()),
         pos: new THREE.Vector3(),

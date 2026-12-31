@@ -26,6 +26,7 @@ import { askNextMap } from './ui/mapEdge';
 import { savePhoto } from './ui/photo';
 import { TimeTrial } from './ui/trial';
 import { addModels } from './world/Models';
+import { MULTI, Others } from './net/multi';
 
 /** Anything the player can fly: both classes expose the same controls-and-state interface. */
 export type Aircraft = Helicopter | Airplane;
@@ -52,6 +53,7 @@ export class Game {
   readonly audio = new GameAudio();
   readonly city: City;
   private spawnPoint = { x: 0, z: 0, heading: 0 };
+  private starterCar: Vehicle | null = null; // until painted for a player of a LAN game
   readonly env: Environment;
   private fuji: Fuji;
   private wheel: FerrisWheel | null = null;
@@ -59,6 +61,7 @@ export class Game {
   readonly player = new Player();
   readonly hud: Hud;
   readonly trial: TimeTrial;
+  private others: Others | null = null; // those playing with us over the LAN
   readonly touch: TouchControls;
   private pad: GamepadControls;
   readonly vehicles: Vehicle[] = [];
@@ -161,6 +164,7 @@ export class Game {
     this.input.onLockChange = (locked) => {
       if (!locked && this.state === 'playing' && !this.edgeAsked && !this.trial.open) this.pause();
     };
+    if (MULTI) this.others = new Others(this, uiRoot);
     this.hud.setVisible(false);
     this.state = 'menu'; // until beginPlay (the title screen is shown before the game is made)
   }
@@ -192,7 +196,62 @@ export class Game {
   /** The one car left standing: something to drive off in from the starting point. */
   private spawnStarterCar() {
     const h = this.city.roadSpot(this.spawnPoint.x, this.spawnPoint.z).hit, off = h.edge.w / 2 - 1.2;
-    this.addVehicle('prius', h.x + h.dz * off, h.z - h.dx * off, Math.atan2(h.dx, h.dz), 0xd9dde2);
+    this.starterCar = this.addVehicle('prius', h.x + h.dz * off, h.z - h.dx * off, Math.atan2(h.dx, h.dz), 0xd9dde2);
+  }
+
+  /**
+   * Where the `slot`-th player of a LAN game starts: the car on a road, clear of the others' places, and whoever drives
+   * it beside it. Slot 0 is where the car of a game alone waits; the next are the nearest places on the streets around.
+   */
+  startPlace(slot: number) {
+    const first = this.city.roadSpot(this.spawnPoint.x, this.spawnPoint.z).hit;
+    const place = (x: number, z: number, ex: number, ez: number, w: number) => {
+      const way = ex * first.dx + ez * first.dz < 0 ? -1 : 1; // all facing much the same way, on the same side
+      const dx = ex * way, dz = ez * way, off = w / 2 - 1.2, side = w / 2 + 1.6;
+      return { x: x + dz * off, z: z - dx * off, heading: Math.atan2(dx, dz), walk: { x: x + dz * side, z: z - dx * side } };
+    };
+    const places = [place(first.x, first.z, first.dx, first.dz, first.edge.w)];
+    if (!slot) return places[0];
+    // points every 2 m along the streets about, nearest first
+    const near: { d: number; q: ReturnType<typeof place> }[] = [];
+    for (const e of this.city.data.edges) {
+      if (!e.car || e.motorway || e.tunnel || e.bridge || e.k > 4 || e.w < 3) continue;
+      const p = e.pts;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], len = Math.hypot(dx, dz);
+        for (let t = 1; t < len; t += 2) {
+          const x = p[i] + (dx / len) * t, z = p[i + 1] + (dz / len) * t, d = Math.hypot(x - first.x, z - first.z);
+          if (d < 200) near.push({ d, q: place(x, z, dx / len, dz / len, e.w) });
+        }
+      }
+    }
+    near.sort((a, b) => a.d - b.d);
+    const probe = new Vehicle('prius');
+    for (const { q } of near) {
+      if (places.length > slot) break;
+      if (places.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 6)) continue;
+      probe.place(q.x, q.z, q.heading);
+      probe.settle(this.city);
+      if (!probe.offRoad(this.city) && !this.city.collision.pointBlocked(q.x, 0, q.z, 2)) places.push(q);
+    }
+    return places[Math.min(slot, places.length - 1)];
+  }
+
+  /** In a LAN game, once: the car at the start (if nobody has taken it) in the player's colour and place. */
+  takeStartPlace(slot: number, color: number) {
+    const v = this.starterCar, p = this.player;
+    this.starterCar = null;
+    if (!v || v.driver !== 'none' || this.boarding?.v === v) return;
+    const place = this.startPlace(slot);
+    this.removeVehicle(v);
+    this.addVehicle('prius', place.x, place.z, place.heading, color);
+    // and the player, if still standing at the start
+    if (!slot || p.vehicle || this.heli || Math.hypot(p.pos.x - this.spawnPoint.x, p.pos.z - this.spawnPoint.z) > 1) return;
+    let { x, z } = place.walk;
+    if (this.city.collision.pointBlocked(x, 0, z, 0.7)) ({ x, z } = this.city.clearSpot(x, z, 0.7));
+    p.pos.set(x, this.city.groundHeight(x, z), z);
+    p.syncMesh();
+    this.rig.snap(p.pos, p.heading + Math.PI);
   }
 
   /** Stand the player on the starting point. */
@@ -218,7 +277,7 @@ export class Game {
   }
   private toggleMap() {
     const open = !this.hud.mapOpen, p = this.player, riding = this.heli ?? p.vehicle;
-    if (open) this.hud.showMap(p.pos.x, p.pos.z, riding ? riding.heading : p.heading, this.trial.pins());
+    if (open) this.hud.showMap(p.pos.x, p.pos.z, riding ? riding.heading : p.heading, [...this.trial.pins(), ...(this.others?.pins() ?? [])]);
     else this.hud.hideMap();
     this.audio.setPaused(open);
   }
@@ -475,13 +534,14 @@ export class Game {
       this.rig.yaw += dt * 0.05;
       this.env.update(dt * 0.2, this.player.pos, this.camera);
       this.city.setNight(this.env.night);
-      this.traffic.update(dt);
+      if (!MULTI) this.traffic.update(dt);
       this.updateTrains(dt);
       this.wheel?.update(dt, this.env.night);
       for (const v of this.vehicles) v.update(dt, this.city, 1);
-      this.peds.update(dt);
+      if (!MULTI) this.peds.update(dt);
       this.rig.update(dt, this.input, this.player.pos, null, 0, this.city.collision);
     }
+    this.others?.update(dt);
     this.fuji.update(this.player.pos, this.camera, this.env);
     this.gfx.render(dt);
     // straight after drawing, while the picture is still there to be read
@@ -551,7 +611,7 @@ export class Game {
       }
     }
     this.trial.update(dt);
-    this.traffic.update(dt);
+    if (!MULTI) this.traffic.update(dt);
     const grip = this.env.grip;
     for (const v of this.vehicles) v.update(dt, this.city, grip);
     collideVehicles(this.vehicles, this.onVehicleHit);
@@ -589,7 +649,7 @@ export class Game {
       p.heading = this.heli.heading;
     }
     if (!p.vehicle && !this.heli && !riding) this.pushPlayerFromVehicles();
-    this.peds.update(dt);
+    if (!MULTI) this.peds.update(dt);
     if (car && Math.abs(car.speed) > 14 && car.handbrake && Math.random() < 0.5) this.effects.dust(car.pos.x, car.pos.z, car.pos.y);
 
     // --- world, camera, audio
@@ -669,6 +729,7 @@ export class Game {
     const p = this.player;
     if (this.wheel) out.push({ x: this.wheel.x, z: this.wheel.z, color: '#ff7ac8', shape: 'diamond', size: 4, clampEdge: true });
     this.trial.blips(out);
+    this.others?.blips(out);
     for (const v of this.vehicles) {
       if (v === p.vehicle) continue;
       if (Math.abs(v.pos.x - p.pos.x) < 160 && Math.abs(v.pos.z - p.pos.z) < 160)

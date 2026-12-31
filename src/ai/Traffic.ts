@@ -1,4 +1,5 @@
 import type { Game } from '../Game';
+import { MULTI } from '../net/multi';
 import { Vehicle, VehicleKind } from '../entities/Vehicle';
 import type { Edge } from '../world/WorldData';
 import { BOUND, clamp, angleDiff, rand } from '../config';
@@ -35,7 +36,7 @@ export class Traffic {
   time = 0;
 
   constructor(private game: Game) {
-    for (let k = 0; k < AI_COUNT; k++) this.spawnTraffic(true);
+    for (let k = 0; !MULTI && k < AI_COUNT; k++) this.spawnTraffic(true);
   }
 
   // ------------------------------------------------------------------ routes

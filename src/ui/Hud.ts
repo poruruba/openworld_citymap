@@ -1,6 +1,7 @@
 import { IS_IOS, LOW_MEM_DEVICE } from '../engine';
 import { City } from '../world/City';
 import { CELL_ID, CELL_NAME, cellUrl } from '../world/cells';
+import { MULTI, playerName, setPlayerName } from '../net/multi';
 import { openJapanPicker } from './japanPicker';
 import { DISTANCES, addCourse, courseName, goToStart, length, loadCourses, randomCourse, saveCourses, setActive } from '../world/courses';
 import { GRAPHICS_LEVELS, GRAPHICS_LABEL, GraphicsLevel, savedLevel, saveLevel } from '../core/Graphics';
@@ -187,6 +188,18 @@ function trialRow(start: () => void) {
   return { wrap, go };
 }
 
+/** When playing together: the name the others see over this player. */
+function nameRow() {
+  const row = el('label', 'gfx', '<span>名前（LAN 対戦）</span>'), input = document.createElement('input');
+  input.maxLength = 12;
+  input.value = playerName();
+  input.placeholder = '名前を入力';
+  input.style.cssText = 'font:inherit;padding:6px 10px;border-radius:8px;border:0;width:12em';
+  input.oninput = () => setPlayerName(input.value.trim());
+  row.append(input);
+  return row;
+}
+
 /** The title screen. It needs no map, so nothing of the town is loaded until Start is pressed. */
 export function showTitle(root: HTMLElement, onStart: () => void) {
   const q = new URLSearchParams(location.search).get('backend')?.toLowerCase();
@@ -204,6 +217,7 @@ export function showTitle(root: HTMLElement, onStart: () => void) {
     onStart();
   };
   const trial = trialRow(start);
+  if (MULTI) card.append(nameRow());
   card.append(
     trial.wrap,
     cellRow(),

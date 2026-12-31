@@ -84,6 +84,12 @@ export class Character {
     this.animate(0, 0);
   }
 
+  /** Change the colour of the top. */
+  wear(top: number) {
+    const material = personMaterial(this.asset, top);
+    for (const m of this.meshes) m.material = material;
+  }
+
   /** Pick the mesh for a camera distance in metres. */
   lod(distance: number) {
     const level = distance < LOD_AT[0] ? 0 : distance < LOD_AT[1] ? 1 : 2;

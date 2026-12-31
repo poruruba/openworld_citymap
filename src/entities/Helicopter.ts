@@ -156,6 +156,12 @@ export class Helicopter {
     this.sync();
   }
 
+  /** Rotors going round, for one that is only shown (another player's). */
+  turnRotors(dt: number) {
+    this.rotor.rotation.y += 26 * dt;
+    this.tailRotor.rotation.x += 40 * dt;
+  }
+
   sync() {
     this.group.position.copy(this.pos);
     this.group.rotation.set(this.pitch, this.heading, this.roll);

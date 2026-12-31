@@ -6,6 +6,7 @@ import { CELL_ID, CELL_NAME, cellUrl } from './world/cells';
 import { savedMaps } from './world/saved';
 import { showFirstMap } from './ui/firstMap';
 import { showTitle } from './ui/Hud';
+import { detectMulti } from './net/multi';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ui = document.getElementById('ui') as HTMLElement;
@@ -50,9 +51,9 @@ function load() {
     });
 }
 
-if (forShot || enter) load();
-else
-  savedMaps().then((maps) => {
+detectMulti().then(() => {
+  if (forShot || enter) return load();
+  return savedMaps().then((maps) => {
     if (!maps.length) return showFirstMap(ui);
     // the map the address asks for (or the usual one) is not here: play one that is
     if (!maps.some((m) => m.id === CELL_ID)) return location.replace(cellUrl(maps[0].id, maps[0].name));
@@ -62,3 +63,4 @@ else
       load();
     });
   });
+});
