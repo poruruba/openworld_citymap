@@ -79,6 +79,34 @@ export function modelFiles(): Plugin {
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify(list));
       });
+      // a model coming back with the edits of a map (src/editor/transfer.ts): kept as it is, under its own name
+      server.middlewares.use('/__models/restore', (req, res) => {
+        const fail = (code: number, message: string) => {
+          res.statusCode = code;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end(message);
+        };
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || req.headers['content-type'] !== 'application/octet-stream') return fail(405, 'POST a GLB only');
+        if (origin && new URL(origin).host !== req.headers.host) return fail(403, 'cross-origin');
+        const name = new URL(req.url ?? '', 'http://x').searchParams.get('name') ?? '';
+        if (!/^[\p{L}\p{N}_-]+\.glb$/u.test(name)) return fail(400, 'モデルの名前が正しくありません。');
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          try {
+            const data = Buffer.concat(chunks), to = path('public/models/' + name);
+            if (data.toString('latin1', 0, 4) !== 'glTF') return fail(400, 'GLB ファイルではありません。');
+            // never over a model that is here already: a different one of the same name stops the import
+            if (existsSync(to)) return data.equals(readFileSync(to)) ? res.end('ok') : fail(409, `同じ名前の別のモデル ${name} がすでにあります。`);
+            mkdirSync(path('public/models'), { recursive: true });
+            writeFileSync(to, data);
+            res.end('ok');
+          } catch (err) {
+            fail(500, err instanceof Error ? err.message : String(err));
+          }
+        });
+      });
       server.middlewares.use('/__models/import', (req, res) => {
         const fail = (code: number, message: string) => {
           res.statusCode = code;
