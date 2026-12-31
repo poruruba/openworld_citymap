@@ -7,6 +7,7 @@ import { savedMaps } from './world/saved';
 import { showFirstMap } from './ui/firstMap';
 import { showTitle } from './ui/Hud';
 import { detectMulti } from './net/multi';
+import { goingToRace } from './net/lobby';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ui = document.getElementById('ui') as HTMLElement;
@@ -42,6 +43,7 @@ function load() {
           history.replaceState(null, '', u);
         }
         game.trial.resume(!!enter);
+        game.race?.resume(!!enter);
       }
       // exposed for debugging and automated browser checks
       (window as any).__game = game;
@@ -57,6 +59,8 @@ detectMulti().then(() => {
     if (!maps.length) return showFirstMap(ui);
     // the map the address asks for (or the usual one) is not here: play one that is
     if (!maps.some((m) => m.id === CELL_ID)) return location.replace(cellUrl(maps[0].id, maps[0].name));
+    // here because a race joined on the title screen is starting on this map
+    if (goingToRace()) return load();
     showTitle(ui, () => {
       // full screen has to be asked for while the click still counts; loading takes longer than that
       document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});

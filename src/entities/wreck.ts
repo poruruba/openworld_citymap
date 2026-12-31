@@ -5,6 +5,7 @@
 import type * as THREE from '../engine';
 import type { City } from '../world/City';
 import { BOUND, clamp } from '../config';
+import { damageRate } from '../core/damageLevel';
 
 export class Wreck {
   damage = 0; // 0..100 per cent
@@ -20,7 +21,7 @@ export class Wreck {
     this.hitAt -= dt;
     if (this.broken || impact <= 2 || this.hitAt > 0) return 0;
     this.hitAt = 0.5;
-    const amount = (impact - 1) * 6;
+    const amount = (impact - 1) * 6 * damageRate();
     this.damage = Math.min(100, this.damage + amount);
     return amount;
   }

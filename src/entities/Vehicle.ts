@@ -3,6 +3,7 @@ import { City } from '../world/City';
 import { BOUND, clamp, damp, angleDiff } from '../config';
 import { carAssets, rigMesh, CarAssets, DoorRole } from './car/CarKit';
 import { carDef } from './car/models';
+import { damageRate } from '../core/damageLevel';
 
 export type VehicleKind = 'prius' | 'alphard' | 'taxi' | 'ambulance' | 'firetruck' | 'bus';
 export interface VehicleSpec {
@@ -94,6 +95,7 @@ export class Vehicle {
       amount += (this.impact - 2) * 1.5;
       this.hitAt = 0.5;
     }
+    amount *= damageRate();
     this.harm(amount);
     return amount;
   }

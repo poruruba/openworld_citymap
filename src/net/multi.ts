@@ -27,6 +27,14 @@ export const playerName = () => localStorage.getItem(NAME) ?? '';
 export const setPlayerName = (name: string) => localStorage.setItem(NAME, name.slice(0, 12));
 
 const COLORS = [0x2a6fdb, 0xd8342c, 0x2f9e56, 0xe6a11a, 0x8e44c9, 0x16a5a5, 0xe0559a, 0x6b4a2f];
+/** One's own colour as last given to this tab, before the server is heard from. */
+export const myColor = () => COLORS[Number(sessionStorage.getItem(COLOR) ?? 0) % COLORS.length];
+/** Tells the server which tab this is, to be known again on the next map. */
+export function myKey() {
+  let key = sessionStorage.getItem('citymap.key');
+  if (!key) sessionStorage.setItem('citymap.key', (key = Math.random().toString(36).slice(2)));
+  return key;
+}
 const colorOf = (o: { to: State }) => COLORS[(o.to.c ?? 0) % COLORS.length];
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 const KINDS = ['prius', 'alphard', 'taxi', 'ambulance', 'firetruck', 'bus'];
@@ -71,7 +79,9 @@ interface Other {
 export class Others {
   private others = new Map<number, Other>();
   private socket: WebSocket | null = null;
-  private id = 0;
+  id = 0;
+  color = COLORS[0]; // one's own
+  onRace: (message: any) => void = () => {};
   private labels = document.createElement('div');
 
   constructor(private game: Game, root: HTMLElement) {
@@ -83,24 +93,31 @@ export class Others {
   }
 
   private connect() {
-    const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/multi?cell=${CELL_ID}&color=${sessionStorage.getItem(COLOR) ?? ''}`);
+    const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/multi?cell=${CELL_ID}&color=${sessionStorage.getItem(COLOR) ?? ''}&key=${myKey()}`);
     this.socket = socket;
     socket.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.t === 'hi') {
         this.id = m.id;
         sessionStorage.setItem(COLOR, String(m.c));
-        const color = COLORS[m.c % COLORS.length];
+        const color = (this.color = COLORS[m.c % COLORS.length]);
         this.game.player.char.wear(color); // as the others see us
         this.game.takeStartPlace(m.c, color);
+        this.onRace(m);
       }
       else if (m.t === 'bye') this.remove(m.id);
       else if (m.t === 's') this.hear(m.id, m);
+      else this.onRace(m);
     };
     socket.onclose = () => {
+      this.onRace({ t: 'gone' });
       for (const id of [...this.others.keys()]) this.remove(id);
       setTimeout(() => this.connect(), 2000);
     };
+  }
+
+  tell(message: object) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
 
   private send() {

@@ -27,6 +27,7 @@ export interface Course {
   goal: Point;
   kind: VehicleKind;
   distance: number; // metres, as the crow flies
+  level?: string; // of a race: how much damage (see core/damageLevel.ts)
   random?: boolean;
   records: Result[];
 }

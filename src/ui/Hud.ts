@@ -2,6 +2,8 @@ import { IS_IOS, LOW_MEM_DEVICE } from '../engine';
 import { City } from '../world/City';
 import { CELL_ID, CELL_NAME, cellUrl } from '../world/cells';
 import { MULTI, playerName, setPlayerName } from '../net/multi';
+import { raceChoice } from '../net/lobby';
+import { DAMAGE_LEVELS, ownLevel, setOwnLevel } from '../core/damageLevel';
 import { openJapanPicker } from './japanPicker';
 import { DISTANCES, addCourse, courseName, goToStart, length, loadCourses, randomCourse, saveCourses, setActive } from '../world/courses';
 import { GRAPHICS_LEVELS, GRAPHICS_LABEL, GraphicsLevel, savedLevel, saveLevel } from '../core/Graphics';
@@ -72,7 +74,8 @@ function controlsHtml() {
     '<div class="credits">地図データ © OpenStreetMap contributors ／ 航空写真・標高: 国土地理院（地理院タイル）</div>'
   );
 }
-function graphicsRow(backend: Backend, graphics: GraphicsChoice | null, notify: (text: string) => void) {
+// the drawing engine can only be chosen on the title screen (`engines`): changing it loads the page again
+function graphicsRow(backend: Backend, graphics: GraphicsChoice | null, notify: (text: string) => void, engines = true) {
   const wrap = el('div', '');
   const row = el('div', 'gfx', '<span>グラフィック</span>');
   const buttons = GRAPHICS_LEVELS.map((l) => {
@@ -118,7 +121,7 @@ function graphicsRow(backend: Backend, graphics: GraphicsChoice | null, notify: 
 
   wrap.append(
     row,
-    apiRow,
+    ...(engines ? [apiRow] : []),
     el('div', 'gfx-note', 'ローポリ: 軽量 ／ 高精細: 滑らかなモデル・反射・ブルーム（標準） ／ 最高: さらに高解像度。WebGPU 非対応環境は自動で WebGL2 へ切替。'),
   );
   return wrap;
@@ -143,12 +146,14 @@ function cellRow() {
 function trialRow(start: () => void) {
   const wrap = el('div', ''), buttons = el('div', 'starts'), body = el('div', 'trial-pick hidden'), found = el('div', '');
   let picked: Awaited<ReturnType<typeof randomCourse>> = null;
+  let races: ReturnType<typeof raceChoice> | null = null; // in a LAN game, in place of the distances
   const open = button('タイムトライアル OFF', true, () => {
     const on = !body.classList.toggle('hidden');
     open.textContent = `タイムトライアル ${on ? 'ON' : 'OFF'}`;
     open.classList.toggle('on', on);
     open.setAttribute('aria-pressed', String(on));
     if (!on) {
+      races?.leave();
       setActive(null);
       picked = null;
       found.textContent = '';
@@ -174,16 +179,27 @@ function trialRow(start: () => void) {
     b.onclick = () => choose(m);
     distances.append(b);
   }
-  body.append(distances, found);
+  const go_ = button('スタート', false, () => go());
+  const waiting = (on: boolean) => {
+    go_.textContent = on ? '開始待ち…' : 'スタート';
+    go_.disabled = on;
+    if (on) found.textContent = '';
+  };
+  if (MULTI) body.append((races = raceChoice(start, waiting)).wrap, found);
+  else body.append(distances, found);
   const go = () => {
-    if (body.classList.contains('hidden')) return start();
+    if (body.classList.contains('hidden')) {
+      races?.leave(); // just driving about
+      return start();
+    }
+    if (races) return void (found.textContent = races.start());
     if (!picked) return void (found.textContent ||= '距離を選んでください。');
     const saved = loadCourses();
     addCourse(saved, picked);
     saveCourses(saved);
     goToStart(picked);
   };
-  buttons.append(button('スタート', false, go), open);
+  buttons.append(go_, open);
   wrap.append(buttons, body);
   return { wrap, go };
 }
@@ -200,13 +216,31 @@ function nameRow() {
   return row;
 }
 
+/** How much damage: for driving about, and for a race one makes. */
+function damageRow() {
+  const row = el('div', 'gfx', '<span>ダメージ</span>');
+  const buttons = DAMAGE_LEVELS.map((l) => {
+    const b = el('button', '', l.name) as HTMLButtonElement;
+    b.onclick = () => {
+      setOwnLevel(l.id);
+      paint();
+      window.dispatchEvent(new Event('damagelevel')); // a race being gathered for takes it over
+    };
+    row.append(b);
+    return b;
+  });
+  const paint = () => buttons.forEach((b, i) => b.classList.toggle('on', DAMAGE_LEVELS[i].id === ownLevel()));
+  paint();
+  return row;
+}
+
 /** The title screen. It needs no map, so nothing of the town is loaded until Start is pressed. */
 export function showTitle(root: HTMLElement, onStart: () => void) {
   const q = new URLSearchParams(location.search).get('backend')?.toLowerCase();
   const backend: Backend = q === 'webgl2' ? 'webgl2' : q === 'webgpu' || (!IS_IOS && 'gpu' in navigator) ? 'webgpu' : 'webgl2';
   let level = savedLevel();
   const overlay = el('div', 'overlay title-screen');
-  const card = el('div', 'card', `<h1 class="title">CITY MAP</h1><div class="subtitle">マップ: ${CELL_NAME}</div>`);
+  const card = el('div', 'card', `<h1 class="title">CITY MAP</h1>`);
   const note = el('div', 'gfx-note');
   let done = false;
   const start = () => {
@@ -220,6 +254,7 @@ export function showTitle(root: HTMLElement, onStart: () => void) {
   if (MULTI) card.append(nameRow());
   card.append(
     trial.wrap,
+    damageRow(),
     cellRow(),
     graphicsRow(backend, { level: () => level, set: (l) => saveLevel((level = l)) }, (text) => (note.textContent = text)),
     note,
@@ -352,7 +387,7 @@ export class Hud {
     const card = el('div', 'card', `<h1 class="title" style="font-size:44px">PAUSE</h1><div class="subtitle">${stats}</div>`);
     card.append(button('再開', false, onResume), button('最初から', true, onRestart));
     card.append(cellRow());
-    card.append(graphicsRow(this.backend, this.graphics, (text) => this.notify(text, 'warn')));
+    card.append(graphicsRow(this.backend, this.graphics, (text) => this.notify(text, 'warn'), false));
     card.insertAdjacentHTML('beforeend', controlsHtml());
     this.overlay.innerHTML = '';
     this.overlay.append(card);

@@ -26,7 +26,9 @@ import { askNextMap } from './ui/mapEdge';
 import { savePhoto } from './ui/photo';
 import { TimeTrial } from './ui/trial';
 import { addModels } from './world/Models';
-import { MULTI, Others } from './net/multi';
+import { MULTI, Others, myColor } from './net/multi';
+import { Race } from './net/race';
+import { damageRate } from './core/damageLevel';
 
 /** Anything the player can fly: both classes expose the same controls-and-state interface. */
 export type Aircraft = Helicopter | Airplane;
@@ -62,6 +64,7 @@ export class Game {
   readonly hud: Hud;
   readonly trial: TimeTrial;
   private others: Others | null = null; // those playing with us over the LAN
+  race: Race | null = null;
   readonly touch: TouchControls;
   private pad: GamepadControls;
   readonly vehicles: Vehicle[] = [];
@@ -162,9 +165,12 @@ export class Game {
       if (this.state === 'playing') this.input.lock();
     });
     this.input.onLockChange = (locked) => {
-      if (!locked && this.state === 'playing' && !this.edgeAsked && !this.trial.open) this.pause();
+      if (!locked && this.state === 'playing' && !this.edgeAsked && !this.trial.open && !this.race?.open) this.pause();
     };
-    if (MULTI) this.others = new Others(this, uiRoot);
+    if (MULTI) {
+      this.others = new Others(this, uiRoot);
+      this.race = new Race(this, this.others, uiRoot);
+    }
     this.hud.setVisible(false);
     this.state = 'menu'; // until beginPlay (the title screen is shown before the game is made)
   }
@@ -199,18 +205,44 @@ export class Game {
     this.starterCar = this.addVehicle('prius', h.x + h.dz * off, h.z - h.dx * off, Math.atan2(h.dx, h.dz), 0xd9dde2);
   }
 
+  /** Into a fresh car of one's own at a place on the grid of a race, in place of whatever one was doing. */
+  toGrid(at: { x: number; z: number; heading: number }, color: number) {
+    const p = this.player, h = this.heli;
+    if (h) {
+      this.heli = null;
+      p.inHeli = false;
+      h.reset();
+    }
+    if (this.wheel?.riding) this.leaveWheel();
+    this.boarding = null;
+    this.starterCar = null;
+    p.vehicle = null;
+    for (const v of [...this.vehicles]) this.removeVehicle(v); // with no traffic, all are one's own
+    const v = this.addVehicle('prius', at.x, at.z, at.heading, color);
+    p.pos.copy(v.pos);
+    this.takeSeat(v);
+    p.heading = at.heading;
+    p.syncMesh();
+    this.rig.snap(p.pos, at.heading + Math.PI);
+    this.edgeArmed = false;
+  }
+
   /**
    * Where the `slot`-th player of a LAN game starts: the car on a road, clear of the others' places, and whoever drives
-   * it beside it. Slot 0 is where the car of a game alone waits; the next are the nearest places on the streets around.
+   * it beside it. Slot 0 is where the car of a game alone waits, or the start given (of a race); the next are the
+   * nearest places on the streets around, for a race those behind the start before those ahead.
    */
-  startPlace(slot: number) {
-    const first = this.city.roadSpot(this.spawnPoint.x, this.spawnPoint.z).hit;
+  startPlace(slot: number, from?: { x: number; z: number; heading: number }) {
+    const hit = this.city.roadSpot(from?.x ?? this.spawnPoint.x, from?.z ?? this.spawnPoint.z).hit;
+    const turn = from && hit.dx * Math.sin(from.heading) + hit.dz * Math.cos(from.heading) < 0 ? -1 : 1;
+    const first = { x: hit.x, z: hit.z, dx: hit.dx * turn, dz: hit.dz * turn, edge: hit.edge };
     const place = (x: number, z: number, ex: number, ez: number, w: number) => {
       const way = ex * first.dx + ez * first.dz < 0 ? -1 : 1; // all facing much the same way, on the same side
       const dx = ex * way, dz = ez * way, off = w / 2 - 1.2, side = w / 2 + 1.6;
       return { x: x + dz * off, z: z - dx * off, heading: Math.atan2(dx, dz), walk: { x: x + dz * side, z: z - dx * side } };
     };
     const places = [place(first.x, first.z, first.dx, first.dz, first.edge.w)];
+    if (from) Object.assign(places[0], { x: from.x, z: from.z, heading: from.heading });
     if (!slot) return places[0];
     // points every 2 m along the streets about, nearest first
     const near: { d: number; q: ReturnType<typeof place> }[] = [];
@@ -221,7 +253,8 @@ export class Game {
         const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], len = Math.hypot(dx, dz);
         for (let t = 1; t < len; t += 2) {
           const x = p[i] + (dx / len) * t, z = p[i + 1] + (dz / len) * t, d = Math.hypot(x - first.x, z - first.z);
-          if (d < 200) near.push({ d, q: place(x, z, dx / len, dz / len, e.w) });
+          const forward = from && (x - first.x) * first.dx + (z - first.z) * first.dz > 0;
+          if (d < 200) near.push({ d: forward ? d + 1000 : d, q: place(x, z, dx / len, dz / len, e.w) });
         }
       }
     }
@@ -277,7 +310,7 @@ export class Game {
   }
   private toggleMap() {
     const open = !this.hud.mapOpen, p = this.player, riding = this.heli ?? p.vehicle;
-    if (open) this.hud.showMap(p.pos.x, p.pos.z, riding ? riding.heading : p.heading, [...this.trial.pins(), ...(this.others?.pins() ?? [])]);
+    if (open) this.hud.showMap(p.pos.x, p.pos.z, riding ? riding.heading : p.heading, [...this.trial.pins(), ...(this.race?.pins() ?? []), ...(this.others?.pins() ?? [])]);
     else this.hud.hideMap();
     this.audio.setPaused(open);
   }
@@ -302,6 +335,7 @@ export class Game {
     const hit = mode === 'air' ? null : this.city.nearestRoad(pos.x, pos.z, (e) => mode === 'foot' || e.car, 30);
     const road = hit && hit.dist < hit.edge.w / 2 + 1.5 ? pos.y - this.city.groundHeight(pos.x, pos.z) : undefined;
     this.trial.save();
+    this.race?.save();
     askNextMap(
       {
         road,
@@ -316,6 +350,7 @@ export class Game {
       },
       () => {
         this.edgeAsked = false;
+        this.race?.stay();
         this.audio.setPaused(false);
         this.input.lock();
         // a car or a walker is stopped by the edge; an aircraft would sail on, so it is turned round
@@ -367,7 +402,7 @@ export class Game {
     const p = this.player;
     p.damage = hurt;
     if (mode === 'car') {
-      const v = this.addVehicle((kind || 'prius') as VehicleKind, x, z, heading);
+      const v = this.addVehicle((kind || 'prius') as VehicleKind, x, z, heading, MULTI ? myColor() : undefined);
       if (spot) v.settle(this.city, spot.y);
       v.harm(damage);
       p.pos.copy(v.pos);
@@ -518,6 +553,8 @@ export class Game {
     // the result of a time trial stays up until closed
     if (this.trial.open) {
       if (esc) this.trial.close();
+    } else if (this.race?.open) {
+      if (esc || this.input.wasPressed('KeyL')) this.race.close();
     } else if (this.state === 'playing' && (m || (esc && this.hud.mapOpen))) this.toggleMap();
     else if (esc) {
       if (this.state === 'playing') this.pause();
@@ -525,7 +562,7 @@ export class Game {
     }
     this.touch.update(mode, this.state === 'playing');
     if (this.state === 'playing') {
-      if (!this.hud.mapOpen && !this.edgeAsked && !this.trial.open) {
+      if (!this.hud.mapOpen && !this.edgeAsked && !this.trial.open && !this.race?.open) {
         this.step(dt);
         this.checkEdge();
       }
@@ -611,6 +648,7 @@ export class Game {
       }
     }
     this.trial.update(dt);
+    this.race?.update(this.input);
     if (!MULTI) this.traffic.update(dt);
     const grip = this.env.grip;
     for (const v of this.vehicles) v.update(dt, this.city, grip);
@@ -729,6 +767,7 @@ export class Game {
     const p = this.player;
     if (this.wheel) out.push({ x: this.wheel.x, z: this.wheel.z, color: '#ff7ac8', shape: 'diamond', size: 4, clampEdge: true });
     this.trial.blips(out);
+    this.race?.blips(out);
     this.others?.blips(out);
     for (const v of this.vehicles) {
       if (v === p.vehicle) continue;
@@ -841,7 +880,7 @@ export class Game {
   private hurt(amount: number) {
     if (this.playTime < this.hurtUntil) return;
     this.hurtUntil = this.playTime + 1;
-    this.player.damage += amount;
+    this.player.damage += amount * damageRate();
   }
 
   private onVehicleHit = (a: Vehicle, b: Vehicle, impact: number) => {
@@ -920,6 +959,7 @@ export class Game {
     if (h.wreck.broken) return this.hud.notify(`${h.title}は故障していて飛べません。`, 'warn');
     const p = this.player;
     this.trial?.abort('ヘリに乗ったので、タイムトライアルをやめました。');
+    this.race?.retire('ヘリに乗ったので、リタイアしました。');
     this.heli = h;
     h.piloted = true;
     p.inHeli = true;
@@ -966,8 +1006,8 @@ export class Game {
     this.audio.crash(closing * 0.8, Math.hypot(v.pos.x - p.pos.x, v.pos.z - p.pos.z));
     if (v.driver === 'player') {
       const was = v.broken;
-      v.harm(15);
-      p.damage += 15;
+      v.harm(15 * damageRate());
+      p.damage += 15 * damageRate();
       if (v.broken && !was) this.breakDown();
       this.peds.scareAround(v.pos.x, v.pos.z, 18);
     }
