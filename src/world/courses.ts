@@ -1,6 +1,6 @@
 /**
  * The courses of the time trials: kept in this browser, made at random between named places (see tools/fetch_spots.py)
- * on the maps that are here, their roads joined into one network, and gone to by loading the map the start is in.
+ * on the maps that are here, and gone to by loading the map the start is in.
  */
 import { CELL_ID, addressLines, cellDir, cellUrl, type Place } from './cells';
 import { parseMap } from './mapData';
@@ -26,7 +26,7 @@ export interface Course {
   start: Point;
   goal: Point;
   kind: VehicleKind;
-  distance: number; // metres
+  distance: number; // metres, as the crow flies
   random?: boolean;
   records: Result[];
 }
@@ -51,7 +51,7 @@ export const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1)
 export const length = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10}m` : `${(m / 1000).toFixed(1)}km`);
 const town = (name: string) => addressLines(name).at(-1) ?? name;
 export const pointName = (p: Point) => p.spot ?? town(p.name);
-export const courseName = (c: Course) => `${pointName(c.start)} → ${pointName(c.goal)} ・ 道のり ${length(c.distance)}`;
+export const courseName = (c: Course) => `${pointName(c.start)} → ${pointName(c.goal)} ・ 直線 ${length(c.distance)}`;
 
 export function lonLat(p: Point) {
   const [lat, lon] = middle(p.cell);
@@ -99,125 +99,13 @@ export function goToStart(c: Course, time = 9, weather = 'clear') {
   location.href = u.toString();
 }
 
-// ------------------------------------------------------------------ the roads of several maps as one
+// ------------------------------------------------------------------ making one at random
 
 interface Road {
-  map: Place;
-  a: number; // nodes of the joined network
-  b: number;
   len: number;
   w: number;
   oneway: boolean;
-  pts: Float32Array; // in its own map's metres
-  open: boolean; // a street on the ground, clear of anything elevated: a start or a goal may be on it
-}
-interface Net {
-  roads: Road[];
-  adj: number[][];
-  half: Map<string, { hx: number; hz: number }>;
-}
-
-const files = new Map<string, Promise<ReturnType<typeof parseMap> | null>>();
-const read = (id: string) => {
-  let f = files.get(id);
-  if (!f)
-    files.set(
-      id,
-      (f = fetch(new URL(cellDir(id) + 'map.json', document.baseURI).href)
-        .then((r) => r.json())
-        .then((raw) => parseMap(raw, new ArrayBuffer(0)))
-        .catch(() => null)),
-    );
-  return f;
-};
-
-/** The car roads of these maps, joined where they meet at the edges. */
-async function network(maps: Place[]): Promise<Net> {
-  const [lat0, lon0] = [maps[0].lat, maps[0].lon];
-  const net: Net = { roads: [], adj: [], half: new Map() };
-  const edgeNodes = new Map<string, { id: number; x: number; z: number; map: string }[]>(); // by 8 m squares
-  for (const map of maps) {
-    const data = await read(map.id);
-    if (!data) continue;
-    net.half.set(map.id, data);
-    const ox = (map.lon - lon0) * mLon(lat0), oz = -(map.lat - lat0) * M_LAT;
-    const ids = new Map<number, number>();
-    const node = (n: number) => {
-      let id = ids.get(n);
-      if (id !== undefined) return id;
-      const x = data.nodes[n * 2], z = data.nodes[n * 2 + 1], gx = ox + x, gz = oz + z;
-      // only a node at the edge of its map can be the same as one of the map next door
-      const rim = Math.abs(x) > data.hx - 6 || Math.abs(z) > data.hz - 6;
-      const cx = Math.floor(gx / 8), cz = Math.floor(gz / 8);
-      for (let i = cx - 1; rim && id === undefined && i <= cx + 1; i++)
-        for (let j = cz - 1; id === undefined && j <= cz + 1; j++)
-          id = edgeNodes.get(`${i},${j}`)?.find((o) => o.map !== map.id && Math.hypot(o.x - gx, o.z - gz) < 6)?.id;
-      if (id === undefined) id = net.adj.push([]) - 1;
-      if (rim) {
-        const key = `${cx},${cz}`;
-        if (!edgeNodes.has(key)) edgeNodes.set(key, []);
-        edgeNodes.get(key)!.push({ id, x: gx, z: gz, map: map.id });
-      }
-      ids.set(n, id);
-      return id;
-    };
-    const raised = new Set<number>();
-    for (const e of data.edges) if (e.bridge) raised.add(e.a).add(e.b);
-    for (const e of data.edges) {
-      if (!e.car) continue;
-      const a = node(e.a), b = node(e.b), r = net.roads.length;
-      const open = !e.bridge && !e.motorway && e.k <= 3 && !raised.has(e.a) && !raised.has(e.b);
-      net.roads.push({ map, a, b, len: e.len, w: e.w, oneway: e.oneway, pts: e.pts, open });
-      net.adj[a].push(r);
-      net.adj[b].push(r);
-    }
-  }
-  return net;
-}
-
-/** Shortest ways from a place on a road, up to `limit` metres: per node, the length and which way it set out. */
-function ways(net: Net, from: Road, s0: number, limit: number) {
-  const dist = new Map<number, { d: number; dir: 1 | -1 }>();
-  const heap: [number, number][] = []; // [length, node]
-  const push = (node: number, d: number, dir: 1 | -1) => {
-    if (d > limit || d >= (dist.get(node)?.d ?? Infinity)) return;
-    dist.set(node, { d, dir });
-    let i = heap.push([d, node]) - 1;
-    for (let up = (i - 1) >> 1; i && heap[up][0] > heap[i][0]; i = up, up = (i - 1) >> 1) [heap[up], heap[i]] = [heap[i], heap[up]];
-  };
-  const pop = () => {
-    const top = heap[0], last = heap.pop()!;
-    if (heap.length) {
-      heap[0] = last;
-      for (let i = 0; ; ) {
-        let low = i;
-        for (const c of [i * 2 + 1, i * 2 + 2]) if (c < heap.length && heap[c][0] < heap[low][0]) low = c;
-        if (low === i) break;
-        [heap[i], heap[low]] = [heap[low], heap[i]];
-        i = low;
-      }
-    }
-    return top;
-  };
-  push(from.b, from.len - s0, 1);
-  if (!from.oneway) push(from.a, s0, -1);
-  while (heap.length) {
-    const [d, n] = pop(), at = dist.get(n)!;
-    if (d > at.d) continue;
-    for (const r of net.adj[n]) {
-      const e = net.roads[r];
-      if (e.a === n) push(e.b, d + e.len, at.dir);
-      else if (!e.oneway) push(e.a, d + e.len, at.dir);
-    }
-  }
-  /** How far to the point `s` along a road, and which way one sets out from the start. */
-  return (e: Road, s: number): { d: number; dir: 1 | -1 } => {
-    const a = dist.get(e.a), b = e.oneway ? undefined : dist.get(e.b);
-    let best = { d: a ? a.d + s : Infinity, dir: a?.dir ?? (1 as 1 | -1) };
-    if (b && b.d + e.len - s < best.d) best = { d: b.d + e.len - s, dir: b.dir };
-    if (e === from && (!e.oneway || s >= s0) && Math.abs(s - s0) < best.d) best = { d: Math.abs(s - s0), dir: s >= s0 ? 1 : -1 };
-    return best;
-  };
+  pts: Float32Array; // in its map's metres
 }
 
 /** The point `s` metres along a road, and the direction there. */
@@ -233,85 +121,78 @@ function along(e: Road, s: number) {
   }
 }
 
-/** A start or goal on a road, facing `dir` along it, in the left-hand lane where the road has two. */
-function point(e: Road, s: number, dir: 1 | -1, spot: string): Point {
-  const at = along(e, s), dx = at.dx * dir, dz = at.dz * dir;
-  const off = !e.oneway && e.w >= 5 ? e.w / 4 : 0;
-  return { cell: e.map.id, name: e.map.name, spot, x: at.x + dz * off, z: at.z - dx * off, heading: Math.atan2(dx, dz), rise: 0 };
-}
-
-/** The place on these roads nearest to (x, z) of their map, within `within` metres. */
-function nearestOn(roads: Road[], x: number, z: number, within = 40) {
-  let best: { e: Road; s: number } | null = null, bd = within;
-  for (const e of roads) {
-    const q = e.pts;
-    let s = 0;
-    for (let i = 0; i + 3 < q.length; i += 2) {
-      const dx = q[i + 2] - q[i], dz = q[i + 3] - q[i + 1], l2 = dx * dx + dz * dz || 1;
-      const t = Math.max(0, Math.min(1, ((x - q[i]) * dx + (z - q[i + 1]) * dz) / l2));
-      const d = Math.hypot(x - q[i] - dx * t, z - q[i + 1] - dz * t);
-      if (d < bd) (bd = d), (best = { e, s: s + Math.sqrt(l2) * t });
-      s += Math.sqrt(l2);
-    }
-  }
-  return best as { e: Road; s: number } | null;
-}
-
-type Spot = [number, number, string]; // x, z, name
-const spotFiles = new Map<string, Promise<Spot[]>>();
-const readSpots = (id: string) => {
-  let f = spotFiles.get(id);
-  if (!f)
-    spotFiles.set(
-      id,
-      (f = fetch(new URL(cellDir(id) + 'spots.json', document.baseURI).href)
-        .then((r) => (r.ok ? (r.json() as Promise<Spot[]>) : []))
-        .catch(() => [])),
-    );
-  return f;
-};
-
+/** A named place with a street beside it: a possible start or goal. */
 interface Stop {
+  map: Place;
   e: Road;
   s: number;
   name: string;
+  lat: number;
+  lon: number;
 }
-/** The named places of a map that have a street of the network beside them, far enough inside to start or end at. */
-async function stops(net: Net, id: string): Promise<Stop[]> {
-  const h = net.half.get(id);
-  if (!h) return [];
-  const near = new Map<string, Road[]>(); // streets by 100 m squares
-  for (const e of net.roads) {
-    if (e.map.id !== id || !e.open) continue;
-    const seen = new Set<string>();
-    for (let s = 0; s <= e.len + 20; s += 20) {
-      const at = along(e, Math.min(s, e.len));
-      seen.add(`${Math.floor(at.x / 100)},${Math.floor(at.z / 100)}`);
-    }
-    for (const k of seen) {
-      if (!near.has(k)) near.set(k, []);
-      near.get(k)!.push(e);
-    }
-  }
-  const out: Stop[] = [];
-  for (const [x, z, name] of await readSpots(id)) {
-    const roads: Road[] = [];
-    const cx = Math.floor(x / 100), cz = Math.floor(z / 100);
-    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) roads.push(...(near.get(`${i},${j}`) ?? []));
-    const hit = nearestOn(roads, x, z, 60);
-    if (!hit) continue;
-    const at = along(hit.e, hit.s);
-    if (Math.abs(at.x) < h.hx - 40 && Math.abs(at.z) < h.hz - 40) out.push({ ...hit, name });
-  }
-  return out;
+type Spot = [number, number, string]; // x, z, name
+const files = new Map<string, Promise<Stop[]>>();
+const read = <T>(id: string, name: string) => fetch(new URL(cellDir(id) + name, document.baseURI).href).then((r) => r.json() as Promise<T>);
+
+/** The stops of a map: its named places, each on the nearest street on the ground, far enough inside the map. */
+function stops(map: Place) {
+  let f = files.get(map.id);
+  if (f) return f;
+  f = Promise.all([read<unknown>(map.id, 'map.json'), read<Spot[]>(map.id, 'spots.json')])
+    .then(([raw, spots]) => {
+      const data = parseMap(raw, new ArrayBuffer(0));
+      const raised = new Set<number>();
+      for (const e of data.edges) if (e.bridge) raised.add(e.a).add(e.b);
+      const roads = data.edges.filter((e) => e.car && !e.bridge && !e.motorway && e.k <= 3 && !raised.has(e.a) && !raised.has(e.b));
+      const out: Stop[] = [];
+      for (const [x, z, name] of spots) {
+        let best: { e: Road; s: number } | null = null, bd = 60;
+        for (const e of roads) {
+          const q = e.pts;
+          let s = 0;
+          for (let i = 0; i + 3 < q.length; i += 2) {
+            const dx = q[i + 2] - q[i], dz = q[i + 3] - q[i + 1], l2 = dx * dx + dz * dz || 1;
+            const t = Math.max(0, Math.min(1, ((x - q[i]) * dx + (z - q[i + 1]) * dz) / l2));
+            const d = Math.hypot(x - q[i] - dx * t, z - q[i + 1] - dz * t);
+            if (d < bd) (bd = d), (best = { e, s: s + Math.sqrt(l2) * t });
+            s += Math.sqrt(l2);
+          }
+        }
+        if (!best) continue;
+        const at = along(best.e, best.s);
+        if (Math.abs(at.x) < data.hx - 40 && Math.abs(at.z) < data.hz - 40) out.push({ map, ...best, name, lat: map.lat - at.z / M_LAT, lon: map.lon + at.x / mLon(map.lat) });
+      }
+      return out;
+    })
+    .catch(() => []); // a map without named places offers none
+  files.set(map.id, f);
+  return f;
+}
+
+/** A start or goal at a stop, facing towards `to` as far as the road goes that way, in the left-hand lane of two. */
+function point(stop: Stop, to: Stop): Point {
+  const at = along(stop.e, stop.s);
+  const east = (to.lon - stop.lon) * mLon(stop.lat), south = -(to.lat - stop.lat) * M_LAT;
+  const dir = stop.e.oneway || at.dx * east + at.dz * south >= 0 ? 1 : -1;
+  const dx = at.dx * dir, dz = at.dz * dir, off = !stop.e.oneway && stop.e.w >= 5 ? stop.e.w / 4 : 0;
+  return { cell: stop.map.id, name: stop.map.name, spot: stop.name, x: at.x + dz * off, z: at.z - dx * off, heading: Math.atan2(dx, dz), rise: 0 };
 }
 
 const pick = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
-const apart = (a: Place, b: Place) => Math.max(Math.abs(a.lat - b.lat) * M_LAT, Math.abs(a.lon - b.lon) * mLon(a.lat));
+const metresBetween = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => Math.hypot((a.lat - b.lat) * M_LAT, (a.lon - b.lon) * mLon(a.lat));
+
+/** The maps one can drive to from `home`: side by side with it, or with one that is, and so on. */
+function reachable(home: Place, maps: Place[]) {
+  const found = [home];
+  for (let i = 0; i < found.length; i++)
+    for (const m of maps)
+      if (!found.includes(m) && Math.abs(m.lat - found[i].lat) * M_LAT + Math.abs(m.lon - found[i].lon) * mLon(m.lat) < 2300) found.push(m);
+  return found;
+}
 
 /**
- * A start and a goal about `metres` apart along the roads, both at named places, anywhere on the maps that are here;
- * over more than one map if the way leads there. Null if none of a few tries finds such a pair.
+ * A start and a goal about `metres` apart in a straight line, both at named places, on maps that are here and can be
+ * driven between. Null if none of a few tries finds such a pair.
  */
 export async function randomCourse(metres: number, kind: VehicleKind): Promise<Course | null> {
   const maps = await savedMaps();
@@ -319,22 +200,16 @@ export async function randomCourse(metres: number, kind: VehicleKind): Promise<C
   for (let n = 0; n < 6 && tried.size < maps.length; n++) {
     const home = pick(maps.filter((m) => !tried.has(m.id)));
     tried.add(home.id);
-    // the maps a way of that length from here could reach
-    const near = [home, ...maps.filter((m) => m.id !== home.id && apart(home, m) < metres * 1.15 + 2100)];
-    const net = await network(near);
-    const own = await stops(net, home.id);
+    const own = await stops(home);
     if (!own.length) continue;
-    const all = (await Promise.all(near.map((m) => stops(net, m.id)))).flat();
+    const near = reachable(home, maps).filter((m) => metresBetween(home, m) < metres * 1.15 + 3000);
+    const all = (await Promise.all(near.map(stops))).flat();
     for (let k = 0; k < 30; k++) {
       const from = pick(own);
-      const way = ways(net, from.e, from.s, metres * 1.2);
-      const goals = all
-        .map((stop) => ({ ...stop, ...way(stop.e, stop.s) }))
-        .filter((g) => g.name !== from.name && Math.abs(g.d - metres) <= metres * 0.15);
+      const goals = all.filter((g) => g.name !== from.name && Math.abs(metresBetween(from, g) - metres) <= metres * 0.15);
       if (!goals.length) continue;
       const goal = pick(goals);
-      // the start faces the way to go
-      return { id: Date.now(), kind, random: true, distance: goal.d, records: [], start: point(from.e, from.s, goal.dir, from.name), goal: point(goal.e, goal.s, 1, goal.name) };
+      return { id: Date.now(), kind, random: true, distance: metresBetween(from, goal), records: [], start: point(from, goal), goal: point(goal, from) };
     }
   }
   return null;
