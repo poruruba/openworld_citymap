@@ -71,7 +71,8 @@ function controlsHtml() {
     '<div class="credits">地図データ © OpenStreetMap contributors ／ 航空写真・標高: 国土地理院（地理院タイル）</div>'
   );
 }
-function graphicsRow(backend: Backend, graphics: GraphicsChoice | null, notify: (text: string) => void) {
+// the drawing engine can only be chosen on the title screen (`engines`): changing it loads the page again
+function graphicsRow(backend: Backend, graphics: GraphicsChoice | null, notify: (text: string) => void, engines = true) {
   const wrap = el('div', '');
   const row = el('div', 'gfx', '<span>グラフィック</span>');
   const buttons = GRAPHICS_LEVELS.map((l) => {
@@ -117,7 +118,7 @@ function graphicsRow(backend: Backend, graphics: GraphicsChoice | null, notify: 
 
   wrap.append(
     row,
-    apiRow,
+    ...(engines ? [apiRow] : []),
     el('div', 'gfx-note', 'ローポリ: 軽量 ／ 高精細: 滑らかなモデル・反射・ブルーム（標準） ／ 最高: さらに高解像度。WebGPU 非対応環境は自動で WebGL2 へ切替。'),
   );
   return wrap;
@@ -193,7 +194,7 @@ export function showTitle(root: HTMLElement, onStart: () => void) {
   const backend: Backend = q === 'webgl2' ? 'webgl2' : q === 'webgpu' || (!IS_IOS && 'gpu' in navigator) ? 'webgpu' : 'webgl2';
   let level = savedLevel();
   const overlay = el('div', 'overlay title-screen');
-  const card = el('div', 'card', `<h1 class="title">CITY MAP</h1><div class="subtitle">マップ: ${CELL_NAME}</div>`);
+  const card = el('div', 'card', `<h1 class="title">CITY MAP</h1>`);
   const note = el('div', 'gfx-note');
   let done = false;
   const start = () => {
@@ -338,7 +339,7 @@ export class Hud {
     const card = el('div', 'card', `<h1 class="title" style="font-size:44px">PAUSE</h1><div class="subtitle">${stats}</div>`);
     card.append(button('再開', false, onResume), button('最初から', true, onRestart));
     card.append(cellRow());
-    card.append(graphicsRow(this.backend, this.graphics, (text) => this.notify(text, 'warn')));
+    card.append(graphicsRow(this.backend, this.graphics, (text) => this.notify(text, 'warn'), false));
     card.insertAdjacentHTML('beforeend', controlsHtml());
     this.overlay.innerHTML = '';
     this.overlay.append(card);
