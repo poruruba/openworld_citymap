@@ -17,6 +17,7 @@ interface Poly {
   x1: number;
   z1: number;
   mark: number;
+  lifted?: boolean; // its base was raised over a tunnel
 }
 
 const CELL = 38;
@@ -58,6 +59,18 @@ export class CollisionWorld {
         if (!list) this.cells.set(k, (list = []));
         list.push(p);
       }
+  }
+
+  /** Whatever reaches down without end within `r` of (x, z) now stops at `level`: there is a tunnel under it. */
+  lift(x: number, z: number, r: number, level: number) {
+    for (let cx = Math.floor((x - r) / CELL); cx <= Math.floor((x + r) / CELL); cx++)
+      for (let cz = Math.floor((z - r) / CELL); cz <= Math.floor((z + r) / CELL); cz++)
+        for (const p of this.cells.get(key(cx, cz)) ?? []) {
+          // not the walls of an elevated road, which start where they are
+          if (p.x1 < x - r || p.x0 > x + r || p.z1 < z - r || p.z0 > z + r || (p.base > -Infinity && !p.lifted)) continue;
+          p.base = Math.max(p.base, level);
+          p.lifted = true;
+        }
   }
 
   /**

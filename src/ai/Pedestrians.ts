@@ -60,7 +60,7 @@ export class Pedestrians {
   private kerbside(p: Ped, x: number, z: number) {
     if (p.edge.deck) return { x, z }; // the pavement beside it would be in the air
     for (let k = 0; k < 2; k++) { // twice: the other half of a dual carriageway may be right there
-      const h = this.game.city.nearestRoad(x, z, (e) => e.car && !e.motorway && (e.k <= 2 || e.lanes > 0), 20);
+      const h = this.game.city.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel && (e.k <= 2 || e.lanes > 0), 20);
       if (!h || h.dist >= h.edge.w / 2 + 0.3) break;
       const side = Math.sign((p.pos.x - h.x) * h.dz - (p.pos.z - h.z) * h.dx) || p.side;
       const off = side * (h.edge.w / 2 + 1);
@@ -73,7 +73,7 @@ export class Pedestrians {
   /** Walking along a main road's carriageway (a bend, a cut corner), not across it: drift out to the kerb. */
   private keepOff(p: Ped, dt: number) {
     if (p.edge.deck) return;
-    const h = this.game.city.nearestRoad(p.pos.x, p.pos.z, (e) => e.car && !e.motorway && (e.k <= 2 || e.lanes > 0), 20);
+    const h = this.game.city.nearestRoad(p.pos.x, p.pos.z, (e) => e.car && !e.motorway && !e.tunnel && (e.k <= 2 || e.lanes > 0), 20);
     if (!h || h.dist >= h.edge.w / 2 || Math.abs(Math.sin(p.heading) * h.dx + Math.cos(p.heading) * h.dz) < 0.87) return;
     const side = Math.sign((p.pos.x - h.x) * h.dz - (p.pos.z - h.z) * h.dx) || p.side;
     p.pos.x += h.dz * side * 2 * dt;
@@ -100,7 +100,7 @@ export class Pedestrians {
 
   /** Put a pedestrian onto the road nearest to (x,z). */
   private attach(p: Ped, x: number, z: number, snap: boolean) {
-    const h = this.game.city.nearestRoad(x, z, (e) => !e.motorway, 120);
+    const h = this.game.city.nearestRoad(x, z, (e) => !e.motorway && !e.tunnel, 120);
     if (!h) return false;
     p.edge = h.edge;
     p.dir = Math.random() < 0.5 ? 1 : -1;
@@ -172,7 +172,7 @@ export class Pedestrians {
     if (p.i < 0 || p.i >= n) {
       // reached the end of this street: take another one from the junction (or turn back at a dead end)
       const d = this.game.city.data, node = p.dir > 0 ? p.edge.b : p.edge.a;
-      const opts = d.adj[node].filter((id) => id !== p.edge.id && !d.edges[id].motorway);
+      const opts = d.adj[node].filter((id) => id !== p.edge.id && !d.edges[id].motorway && !d.edges[id].tunnel);
       if (opts.length) {
         const e = d.edges[opts[Math.floor(Math.random() * opts.length)]];
         p.edge = e;

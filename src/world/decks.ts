@@ -47,7 +47,7 @@ export function deckY(d: Deck, dist: number) {
 }
 
 /** The point `s` metres along an edge. */
-function pointAlong(e: Edge, s: number): [number, number] {
+export function pointAlong(e: Edge, s: number): [number, number] {
   const p = e.pts;
   for (let i = 0, before = 0; ; i += 2) {
     const len = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
@@ -646,7 +646,7 @@ const BANK = 1.2; // rise per metre of the sides of a cutting
  * Dig the ground out from over the expressways, in the height grid itself so that everything built afterwards
  * sees the cutting. Other roads that ran where the ground has gone keep their old height and bridge it.
  */
-function carve(data: WorldData, ground: (x: number, z: number) => number, set: Set<Edge>) {
+export function carve(data: WorldData, ground: (x: number, z: number) => number, set: Set<Edge>) {
   // heights of the other roads before anything is dug
   const others = data.edges
     .filter((e) => !set.has(e) && !e.deck)

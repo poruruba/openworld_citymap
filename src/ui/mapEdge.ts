@@ -16,6 +16,8 @@ export interface AtEdge {
   kind: string; // of the car, if in one
   time: number; // hours
   weather: string;
+  /** On a road: how high above the ground it is there (a deck, a tunnel), to arrive on the matching one. */
+  road?: number;
 }
 
 const M_LAT = 110920;
@@ -51,7 +53,7 @@ async function nextMap(at: AtEdge) {
 function arrival(at: AtEdge, map: Place, lat: number, lon: number) {
   const u = new URL(cellUrl(map.id, map.name));
   const x = (lon - map.lon) * mLon(map.lat), z = -(lat - map.lat) * M_LAT;
-  u.searchParams.set('enter', [x.toFixed(1), z.toFixed(1), at.heading.toFixed(3), at.mode, at.kind, at.time.toFixed(3), at.weather].join(','));
+  u.searchParams.set('enter', [x.toFixed(1), z.toFixed(1), at.heading.toFixed(3), at.mode, at.kind, at.time.toFixed(3), at.weather, at.road?.toFixed(1) ?? ''].join(','));
   return u.toString();
 }
 

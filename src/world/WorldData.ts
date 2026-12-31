@@ -1,5 +1,6 @@
 import { cellDir } from './cells';
 import type { Deck } from './decks';
+import type { RawTunnel } from './tunnels';
 import { parseMap } from './mapData';
 import type { Landmark } from './landmarks';
 
@@ -20,6 +21,7 @@ export interface Edge {
   bridge: number; // OSM layer of an elevated road, 0 on the ground
   deck?: Deck; // its heights (see decks.ts)
   elevated?: boolean; // a path marked elevated in the editor, as against one only climbing to what it joins
+  tunnel?: boolean; // under ground (see tunnels.ts)
   pts: Float32Array; // x,z pairs
   len: number;
 }
@@ -36,6 +38,7 @@ export interface WorldData {
   landmarks?: Landmark[] | null; // as set in the editor
   /** Toll gates, [x, z, name, 1 for an ETC gantry] (see tools/fetch_tolls.py). */
   tolls?: [number, number, string, number][];
+  tunnels?: RawTunnel[]; // as in tunnels.json, added to the roads when the city is built
   origin: [number, number]; // latitude and longitude of the middle of the map
   nodes: Float32Array;
   edges: Edge[];
@@ -69,6 +72,7 @@ export async function loadWorld(): Promise<WorldData> {
   const storesRaw: any[] = await fetch(url('stores.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
   const landmarks = await fetch(url('landmarks.json')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const tolls = await fetch(url('tolls.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const tunnels = await fetch(url('tunnels.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
   const [raw, demBuf, ground, far] = await Promise.all([
     fetch(url('map.json')).then((r) => r.json()),
     fetch(url('dem.bin')).then((r) => r.arrayBuffer()),
@@ -78,6 +82,6 @@ export async function loadWorld(): Promise<WorldData> {
   return {
     ...parseMap(raw, demBuf),
     stores: storesRaw.map((s) => ({ kind: s[0], x: s[1], z: s[2], name: s[3], face: s[4] })),
-    ground, far, landmarks, tolls,
+    ground, far, landmarks, tolls, tunnels,
   };
 }

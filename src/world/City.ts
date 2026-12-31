@@ -1,4 +1,4 @@
-import { buildDecks, joinPaths, joinRoads } from './decks';
+import { buildDecks, deckAt, joinPaths, joinRoads } from './decks';
 import { GeoBuilder, canvasTexture } from './meshes';
 import { RoadIndex, RoadHit } from './RoadIndex';
 import { buildRoads } from './roadMeshes';
@@ -10,6 +10,7 @@ import { CollisionWorld } from './Collision';
 import { WorldData, Edge, terrainHeight } from './WorldData';
 import { Stores } from './Stores';
 import { buildTolls } from './Tolls';
+import { addTunnels, buildTunnels, type Tunnels } from './tunnels';
 import { Railway, layLines } from './Railway';
 import { LANE } from './lanes';
 import { waterMesh } from './Water';
@@ -110,6 +111,7 @@ export class City {
   private roads: RoadIndex;
   private lanes = new Map<number, Float32Array>();
   readonly aiEdges: Edge[];
+  readonly tunnels: Tunnels | null = null;
   buildingCount = 0;
 
   constructor(readonly data: WorldData) {
@@ -128,6 +130,9 @@ export class City {
     const water = waterMesh(data); // shapes the ground, so before anything is draped on it
     joinRoads(data, H); // after the water has had its say about the ground
     joinPaths(data, H);
+    // after the heights of everything else: those rules know nothing of tunnels
+    this.tunnels = addTunnels(data, data.tunnels ?? []);
+    for (const e of this.tunnels?.edges ?? []) if (e.ai && e.len > 12) this.aiEdges.push(e);
 
     const photo = new THREE.Texture(data.ground);
     photo.colorSpace = THREE.SRGBColorSpace;
@@ -212,6 +217,7 @@ export class City {
     this.roads = new RoadIndex(data);
     buildRoads({ data, index: this.roads, collision: this.collision, group: this.group, rng, cutTerrain: cutTerrain! });
     terrainGeo!.computeVertexNormals(); // after the road cuttings
+    if (this.tunnels) buildTunnels(this.tunnels, data, terrainGeo!, this.collision, this.group);
 
     // ---------- buildings: extruded real footprints
     const styles = [0, 1, 2, 3].map((s) => facade(s, rng));
@@ -438,6 +444,7 @@ export class City {
       leaves.setColorAt(k, col.setHSL(0.27 + rng() * 0.08, 0.5, 0.2 + rng() * 0.1));
       this.collision.add({ x0: t.x - 0.3, z0: t.z - 0.3, x1: t.x + 0.3, z1: t.z + 0.3, top: y + 3 });
     });
+    this.tunnels?.roofOver(this.collision);
     trunks.castShadow = leaves.castShadow = true;
     this.trunks = trunks;
     this.leaves = leaves;
@@ -561,9 +568,25 @@ export class City {
     return this.roads.nearest(x, z, accept, maxDist);
   }
 
+  /**
+   * Where to set down someone who came from the next map along a road: the nearest road to (x, z) that is about `rise`
+   * above the ground, at the same distance from its middle as far as its width allows. Null if there is none near.
+   */
+  roadArrival(x: number, z: number, carOnly: boolean, rise: number) {
+    const want = this.groundHeight(x, z) + rise;
+    const level = (e: Edge) => deckAt(e, x, z) ?? this.groundHeight(x, z);
+    const usable = (e: Edge) => !carOnly || e.car;
+    const hit = this.nearestRoad(x, z, (e) => usable(e) && Math.abs(level(e) - want) < 3, 30) ?? this.nearestRoad(x, z, usable, 30);
+    if (!hit) return null;
+    const room = Math.max(0, hit.edge.w / 2 - (carOnly ? 1.1 : 0.4));
+    const side = Math.max(-room, Math.min(room, (x - hit.x) * hit.dz - (z - hit.z) * hit.dx));
+    const px = hit.x + hit.dz * side, pz = hit.z - hit.dx * side;
+    return { x: px, z: pz, y: deckAt(hit.edge, px, pz) ?? this.groundHeight(px, pz) };
+  }
+
   /** A point on the carriageway near (x,z): used for mission targets and parked vehicles. */
   roadSpot(x: number, z: number) {
-    const h = this.nearestRoad(x, z, (e) => e.car && !e.motorway && e.k <= 4) ?? this.nearestRoad(x, z, (e) => e.car && !e.motorway, 2000)!;
+    const h = this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel && e.k <= 4) ?? this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel, 2000)!;
     return { x: h.x, z: h.z, heading: Math.atan2(h.dx, h.dz), hit: h };
   }
 

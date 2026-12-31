@@ -33,7 +33,7 @@ function load() {
         game.beginPlay();
         if (enter) {
           const [x, z, heading] = enter.map(Number);
-          if ([x, z, heading].every(Number.isFinite)) game.enterAt(x, z, heading, enter[3] ?? 'foot', enter[4] ?? '');
+          if ([x, z, heading].every(Number.isFinite)) game.enterAt(x, z, heading, enter[3] ?? 'foot', enter[4] ?? '', enter[7] ? Number(enter[7]) : undefined);
           if (enter.length > 6) game.env.carryOver(Number(enter[5]), enter[6]);
           // a reload from here on starts at the title again
           const u = new URL(location.href);

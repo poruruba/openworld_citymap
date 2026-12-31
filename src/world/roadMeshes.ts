@@ -99,7 +99,7 @@ function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionW
   };
   const WALL = 2 / 3, THICK = 0.25; // wall height above the road and its width
   for (const e of data.edges) {
-    if (!e.deck) continue;
+    if (!e.deck || e.tunnel) continue;
     const part = footbridge.has(e);
     const half = e.w / 2, lift = 0.07 + (6 - e.k) * 0.012, p = e.pts;
     // samples along the edge, each with its way outwards: mitred at bends so that neighbouring pieces meet
@@ -296,7 +296,7 @@ export function buildRoads({ data, index, collision, group, rng, cutTerrain }: R
       // keep the ground under this stretch of road below its surface
       const curL = [lx, ly, lz], curR = [rx, ry, rz];
       // a raised deck needs no cutting below it
-      if (i > 0 && (deck === null || deck - H(x, z) < 1)) {
+      if (i > 0 && !e.tunnel && (deck === null || deck - H(x, z) < 1)) {
         const along = 4, across = Math.max(2, Math.ceil(e.w / 2));
         for (let s = 0; s <= along; s++)
           for (let t = 0; t <= across; t++) {

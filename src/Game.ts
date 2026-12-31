@@ -108,6 +108,7 @@ export class Game {
     this.gfx = new Graphics(this.renderer, this.scene, this.camera, this.env, this.city);
     this.hud.graphics = { level: () => this.gfx.level, set: (l) => this.gfx.apply(l) };
     this.rig.groundAt = (x, z) => this.city.groundHeight(x, z);
+    this.rig.confine = (focus, x, y, z) => this.city.tunnels?.confine(focus, x, y, z) ?? null;
     this.scene.add(this.city.group, this.player.group, this.headlight, this.headlight.target);
     this.player.onStep = () => this.audio.step();
     this.player.onJump = () => this.audio.jump();
@@ -233,11 +234,16 @@ export class Game {
     this.input.unlock();
     this.audio.setPaused(true);
     const car = p.vehicle;
+    // on a road now, on a road there too
+    const mode = this.heli ? 'air' : car ? 'car' : 'foot';
+    const hit = mode === 'air' ? null : this.city.nearestRoad(pos.x, pos.z, (e) => mode === 'foot' || e.car, 30);
+    const road = hit && hit.dist < hit.edge.w / 2 + 1.5 ? pos.y - this.city.groundHeight(pos.x, pos.z) : undefined;
     askNextMap(
       {
+        road,
         x: pos.x, z: pos.z, dx, dz,
         heading: this.heli?.heading ?? car?.heading ?? p.heading,
-        mode: this.heli ? 'air' : car ? 'car' : 'foot',
+        mode,
         kind: car?.kind ?? '',
         time: this.env.time,
         weather: this.env.weather,
@@ -269,17 +275,21 @@ export class Game {
   }
 
   /** Arriving from the map next door (see ui/mapEdge.ts): carry on from the same spot, the same way. */
-  enterAt(x: number, z: number, heading: number, mode: string, kind: string) {
-    // the same spot on the ground, only just inside: not moved onto a road or a pavement, only out of a building
+  enterAt(x: number, z: number, heading: number, mode: string, kind: string, road?: number) {
+    // the same spot on the ground, only just inside; off the roads it stays there, only moved out of a building
     x = clamp(x, 3 - BOUND.x, BOUND.x - 3);
     z = clamp(z, 3 - BOUND.z, BOUND.z - 3);
-    if (this.city.collision.pointBlocked(x, 0, z, mode === 'car' ? 1.6 : 0.5)) ({ x, z } = this.city.clearSpot(x, z, mode === 'car' ? 3 : 1));
+    // coming along a road: on to it again (the two maps need not agree to the metre), and on to the same level
+    const spot = road === undefined || mode === 'air' ? null : this.city.roadArrival(x, z, mode === 'car', road);
+    if (spot) ({ x, z } = spot);
+    else if (this.city.collision.pointBlocked(x, 0, z, mode === 'car' ? 1.6 : 0.5)) ({ x, z } = this.city.clearSpot(x, z, mode === 'car' ? 3 : 1));
     const p = this.player;
     if (mode === 'car') {
       const v = this.addVehicle((kind || 'prius') as VehicleKind, x, z, heading);
+      if (spot) v.settle(this.city, spot.y);
       p.pos.copy(v.pos);
       this.takeSeat(v);
-    } else p.pos.set(x, this.city.groundHeight(x, z), z);
+    } else p.pos.set(x, spot ? this.city.roadHeight(x, z, spot.y) : this.city.groundHeight(x, z), z);
     p.heading = heading;
     p.syncMesh();
     if (mode === 'air') {

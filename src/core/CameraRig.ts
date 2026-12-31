@@ -26,6 +26,8 @@ export class CameraRig {
   lift = 0;
   /** Terrain height lookup so the camera never dips below the ground. */
   groundAt: (x: number, z: number) => number = () => 0;
+  /** Holds the camera inside a tunnel when what it looks at is in one. */
+  confine: (focus: THREE.Vector3, x: number, y: number, z: number) => { x: number; y: number; z: number } | null = () => null;
 
   /** Direction the camera looks along on the ground plane (unit x,z). */
   forward(out: { x: number; z: number }) {
@@ -89,7 +91,7 @@ export class CameraRig {
       this.yaw += angleDiff(want, this.yaw) * (1 - Math.exp(-2.6 * dt));
       this.pitch = damp(this.pitch, 0.24, 1.5, dt);
     }
-    const wantDist = (driving ? 8.5 + Math.min(4, Math.abs(speed) * 0.09) : 4.6) + this.extraDist;
+    const wantDist = (driving ? 8.5 + Math.min(1.5, Math.abs(speed) * 0.035) : 4.6) + this.extraDist;
     this.dist = damp(this.dist, wantDist, 4, dt);
 
     const head = (driving ? 1.5 : 1.55) + this.lift;
@@ -97,8 +99,8 @@ export class CameraRig {
       this.focus.set(target.x, target.y + head, target.z);
       this.initialised = true;
     }
-    this.focus.x = damp(this.focus.x, target.x, 18, dt);
-    this.focus.z = damp(this.focus.z, target.z, 18, dt);
+    this.focus.x = damp(this.focus.x, target.x, driving ? 40 : 18, dt);
+    this.focus.z = damp(this.focus.z, target.z, driving ? 40 : 18, dt);
     this.focus.y = damp(this.focus.y, target.y + head, 10, dt);
 
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
@@ -115,14 +117,16 @@ export class CameraRig {
     }
     const cam = this.camera;
     const camX = this.focus.x + dx * d, camZ = this.focus.z + dz * d;
-    cam.position.set(camX, Math.max(this.groundAt(camX, camZ) + 0.4, this.focus.y + dy * d), camZ);
+    const held = this.confine(this.focus, camX, this.focus.y + dy * d, camZ);
+    if (held) cam.position.set(held.x, held.y, held.z);
+    else cam.position.set(camX, Math.max(this.groundAt(camX, camZ) + 0.4, this.focus.y + dy * d), camZ);
     if (this.shake > 0.001) {
       cam.position.x += (Math.random() - 0.5) * this.shake;
       cam.position.y += (Math.random() - 0.5) * this.shake;
       this.shake *= Math.exp(-6 * dt);
     }
     cam.lookAt(this.focus);
-    const fov = 62 + Math.min(14, Math.abs(speed) * 0.35) * (driving ? 1 : 0.4);
+    const fov = 62 + Math.min(6, Math.abs(speed) * 0.15) * (driving ? 1 : 0.4);
     if (Math.abs(cam.fov - fov) > 0.05) {
       cam.fov = damp(cam.fov, fov, 3, dt);
       cam.updateProjectionMatrix();

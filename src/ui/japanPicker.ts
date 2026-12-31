@@ -2,7 +2,7 @@
  * "Anywhere in Japan": a slippy map of GSI tiles to choose a 2 km square on. The dev server downloads its map data
  * (see vite.config.ts), after which it is played and edited like any other cell.
  */
-import { CELL_ID, DEFAULT, ORIGIN, PLACE_SIZE, cellUrl, latticeLat, latticeStep, placeId, squareAt, addressLines, type Place } from '../world/cells';
+import { CELL_ID, ORIGIN, PLACE_SIZE, cellUrl, latticeLat, latticeStep, placeId, squareAt, addressLines, type Place } from '../world/cells';
 import { downloadMap, savedMaps } from '../world/saved';
 
 const CSS = `
@@ -30,7 +30,7 @@ const unproject = (x: number, y: number): [number, number] => [
   (x / TILE) * 360 - 180,
 ];
 
-/** `from`: where to open it, if not on the default map. */
+/** `from`: where to open it, if not on the map now being played or edited. */
 export function openJapanPicker(go: (place: Place) => void, from?: { lat: number; lon: number }) {
   if (document.querySelector('.japan')) return;
   const root = document.createElement('div');
@@ -53,9 +53,10 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
   // the editor is served by the dev server only, and on its own page the button above already does this
   const canEdit = import.meta.env.DEV && !location.pathname.endsWith('/editor.html');
   let zoom = 13;
-  const centre = from ? squareAt(from.lat, from.lon) : DEFAULT;
+  const [lat, lon] = CELL_ID.slice(1).split('_').map((v) => Number(v) / 1e5); // a map's id is its middle
+  const centre = from ? squareAt(from.lat, from.lon) : { lat, lon };
   let [cx, cy] = project(centre.lat, centre.lon); // the middle of the map, zoom-0 pixels
-  let chosen: { lat: number; lon: number } = centre; // the centre cell to begin with; it is already here
+  let chosen: { lat: number; lon: number } = centre; // the middle square to begin with
   /** The saved map `at` stands for, if it is one rather than a new spot. */
   const saved = (at: object) => places.find((p) => p === at);
   let places: Place[] = []; // the saved ones, once the list arrives

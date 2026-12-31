@@ -76,6 +76,7 @@ export class RoadIndex {
     // a deck counts only when it can be stepped onto: from the height `from`, or from the ground at its ramps
     const reach = Math.max(from, ground) + 1.2;
     let deck = -Infinity, off = Infinity; // the deck stood on, and how far from its centre line
+    let bore = -Infinity, aside = Infinity; // and the same for the road of a tunnel one is in
     const cx = Math.floor(x / 40), cz = Math.floor(z / 40);
     for (let i = cx - 1; i <= cx + 1; i++)
       for (let j = cz - 1; j <= cz + 1; j++) {
@@ -86,7 +87,9 @@ export class RoadIndex {
           const ex = p[s + 2] - p[s], ez = p[s + 3] - p[s + 1], len2 = ex * ex + ez * ez || 1;
           const t = segmentT(x, z, p[s], p[s + 1], ex, ez);
           const qx = p[s] + ex * t, qz = p[s + 1] + ez * t, ox = x - qx, oz = z - qz;
-          if (ox * ox + oz * oz > half * half) continue;
+          // a tunnel's road counts only for what is already down at its height, a little past the kerbs too
+          const wide = e.tunnel ? half + 1 : half;
+          if (ox * ox + oz * oz > wide * wide) continue;
           if (e.deck) {
             let along = Math.sqrt(len2) * t;
             for (let k = 0; k < s; k += 2) along += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]);
@@ -94,6 +97,13 @@ export class RoadIndex {
             // where pieces of one road meet on a slope each reaches a little past its end: the nearest one counts,
             // and only a clearly higher one (another level) overrules it
             const d = ox * ox + oz * oz;
+            if (e.tunnel) {
+              if (Math.abs(h - from) < 3 && d < aside) {
+                bore = h;
+                aside = d;
+              }
+              continue;
+            }
             if (h <= reach && (h > deck + 2.5 || (h > deck - 2.5 && d < off))) {
               deck = h;
               off = d;
@@ -107,7 +117,8 @@ export class RoadIndex {
           top = Math.max(top, hr + (hl - hr) * f + 0.07 + (6 - e.k) * 0.012);
         }
       }
-    return Math.max(top, deck);
+    // under ground the hill above does not count
+    return bore > -Infinity ? bore : Math.max(top, deck);
   }
 
   /** Closest point on a road that passes `accept`, searching up to `maxDist` metres. */
