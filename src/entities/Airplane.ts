@@ -3,6 +3,7 @@ import { Input } from '../core/Input';
 import { City } from '../world/City';
 import { BOUND, clamp, damp, angleDiff } from '../config';
 import { A321Model } from './A321';
+import { Wreck } from './wreck';
 
 const SCALE = 0.75; // like the helicopter, a little under full size so it fits the streets
 const VMAX = 65, STALL = 24, ROTATE = 28; // m/s
@@ -25,6 +26,7 @@ export class Airplane {
   piloted = false;
   impact = 0;
   night = 0;
+  readonly wreck = new Wreck();
   readonly radius = 2.4;
   readonly title = 'Vietjet A321';
   readonly help = '✈️ <b>W</b> 加速 / <b>S</b> 減速 / <b>A D</b> 旋回 / <b>Space</b> 機首上げ（110km/h 以上で離陸）/ <b>Shift</b> 機首下げ。着陸して止まり <b>E</b> で降りる。';
@@ -77,6 +79,7 @@ export class Airplane {
 
   update(dt: number, input: Input | null, city: City) {
     this.impact = 0;
+    if (this.wreck.broken) return this.comeDown(dt, city);
     const ctl = this.piloted ? input : null;
     const onGround = this.altitude(city) < 0.05;
 
@@ -142,6 +145,19 @@ export class Airplane {
     this.roll = damp(this.roll, air ? -turn * 0.5 * clamp(this.speed / STALL, 0, 1) : 0, 2.2, dt);
     const up = this.pos.y - floor > 10 ? 1 : 0;
     this.gearUp = clamp(this.gearUp + (up ? 0.4 : -0.5) * dt, 0, 1);
+    this.sync();
+  }
+
+  /** Broken: down on to open ground, the engines running down. */
+  private comeDown(dt: number, city: City) {
+    this.wreck.fall(this.pos, HALF + this.radius, city, dt);
+    this.vel.set(0, 0, 0);
+    this.speed = 0;
+    this.spin = damp(this.spin, 0, 0.8, dt);
+    this.pitch = damp(this.pitch, 0, 2, dt);
+    this.roll = damp(this.roll, 0, 2, dt);
+    this.gearUp = clamp(this.gearUp - 0.5 * dt, 0, 1);
+    this.model.animate(dt, this.spin, this.gearUp, this.night);
     this.sync();
   }
 

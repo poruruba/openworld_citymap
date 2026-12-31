@@ -3,6 +3,7 @@ import { mergeBoxes, carPaintMaterial } from '../core/geo';
 import { Input } from '../core/Input';
 import { City } from '../world/City';
 import { BOUND, clamp, damp } from '../config';
+import { Wreck } from './wreck';
 import { buildLivery } from './Livery';
 import { uh60jBody, uh60jRotor, uh60jTailRotor, uh60jLivery, ROTOR_AT, TAIL_ROTOR_AT } from './Uh60j';
 
@@ -21,6 +22,7 @@ export class Helicopter {
   spin = 0; // rotor speed 0..1
   piloted = false;
   impact = 0;
+  readonly wreck = new Wreck();
   private rotor: THREE.Mesh;
   private tailRotor: THREE.Mesh;
   private pitch = 0;
@@ -77,6 +79,7 @@ export class Helicopter {
 
   update(dt: number, input: Input | null, city: City) {
     this.impact = 0;
+    if (this.wreck.broken) return this.comeDown(dt, city);
     const flying = this.piloted && input;
     this.spin = damp(this.spin, flying ? 1 : 0, flying ? 1.1 : 0.5, dt);
     const lift = flying && this.spin > 0.8;
@@ -136,6 +139,18 @@ export class Helicopter {
     const vf = this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
     this.pitch = damp(this.pitch, clamp(vf * 0.011, -0.2, 0.35), 3, dt);
     this.roll = damp(this.roll, -turn * 0.22 * clamp(this.airspeed / 12, 0, 1), 3, dt);
+    this.rotor.rotation.y += this.spin * 26 * dt;
+    this.tailRotor.rotation.x += this.spin * 40 * dt;
+    this.sync();
+  }
+
+  /** Broken: down on to open ground, the rotor running down. */
+  private comeDown(dt: number, city: City) {
+    const down = this.wreck.fall(this.pos, this.radius + 2, city, dt);
+    this.vel.set(0, 0, 0);
+    this.spin = damp(this.spin, down ? 0 : 0.5, 0.8, dt);
+    this.pitch = damp(this.pitch, 0, 2, dt);
+    this.roll = damp(this.roll, 0, 2, dt);
     this.rotor.rotation.y += this.spin * 26 * dt;
     this.tailRotor.rotation.x += this.spin * 40 * dt;
     this.sync();

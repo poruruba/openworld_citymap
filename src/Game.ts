@@ -223,6 +223,7 @@ export class Game {
     this.audio.setPaused(open);
   }
   private checkEdge() {
+    if (this.heli?.wreck.broken) return;
     const p = this.player, pos = this.heli?.pos ?? p.vehicle?.pos ?? p.pos;
     const past = (v: number, bound: number) => (v >= bound - 0.5 ? 1 : v <= 0.5 - bound ? -1 : 0);
     const dx = past(pos.x, BOUND.x), dz = past(pos.z, BOUND.z);
@@ -245,7 +246,7 @@ export class Game {
     askNextMap(
       {
         road,
-        damage: car?.damage,
+        damage: this.heli?.wreck.damage ?? car?.damage,
         hurt: p.damage,
         x: pos.x, z: pos.z, dx, dz,
         heading: this.heli?.heading ?? car?.heading ?? p.heading,
@@ -321,6 +322,7 @@ export class Game {
       h.pos.set(x, this.city.groundHeight(x, z) + 70, z);
       h.heading = heading;
       h.spin = 1;
+      h.wreck.damage = damage;
       p.pos.copy(h.pos);
       this.enterHeli(h);
     }
@@ -638,7 +640,7 @@ export class Game {
       if (this.heli) {
         if (this.heli.pos.y - this.city.groundHeight(this.heli.pos.x, this.heli.pos.z) < 0.6 && this.heli.airspeed < 3) this.prompt = ['E', `${this.heli.title}から降りる`];
       } else if (this.wheel?.riding) this.prompt = ['E', '観覧車から降りる（Shift で早送り）'];
-      else if (this.nearHeli) this.prompt = ['E', `${this.nearHeli.title}に乗る`];
+      else if (this.nearHeli) this.prompt = ['E', `${this.nearHeli.title}に乗る${this.nearHeli.wreck.broken ? '（故障）' : ''}`];
       else if (!car && near) this.prompt = ['E', `${near.spec.name}に乗る${near.broken ? '（故障車）' : near.driver === 'ai' ? '（強奪）' : ''}`];
       else if (!car && this.wheel?.canBoard(p.pos)) this.prompt = ['E', '観覧車に乗る'];
       else if (car && this.carHint > 0) this.prompt = ['E', `${car.spec.name}から降りる<br><b>R / F</b>シフトアップ / ダウン（パッド: Y / X）`];
@@ -651,7 +653,8 @@ export class Game {
       speedKmh: car ? Math.round(Math.abs(car.speed) * 3.6) : this.heli ? Math.round(this.heli.airspeed * 3.6) : null,
       carName: car ? car.spec.name : this.heli ? this.heli.title + '  高度 ' + Math.round(this.heli.pos.y) + 'm' : '',
       gear: car ? (car.speed < -0.5 ? 'R' : car.gear + '速') : '',
-      damage: car ? Math.floor(car.damage) : null,
+      damage: this.heli ? Math.floor(this.heli.wreck.damage) : car ? Math.floor(car.damage) : null,
+      flying: !!this.heli,
       hurt: Math.floor(p.damage),
       fps: this.fps,
     });
@@ -840,6 +843,11 @@ export class Game {
     for (const h of this.helis) {
       if (h instanceof Airplane) h.night = this.env.night;
       h.update(dt, h === this.heli ? this.input : null, this.city);
+      const added = h.wreck.wear(dt, h.impact);
+      if (added && h === this.heli) {
+        p.damage += added;
+        if (h.wreck.broken) this.hud.notify(`${h.title}が故障しました。地上に降ります。`, 'warn');
+      }
       if (h.impact > 4) {
         this.audio.crash(h.impact, h.pos.distanceTo(p.pos));
         if (h === this.heli) this.rig.shake = 0.5;
@@ -848,6 +856,7 @@ export class Game {
   }
 
   enterHeli(h: Aircraft) {
+    if (h.wreck.broken) return this.hud.notify(`${h.title}は故障していて飛べません。`, 'warn');
     const p = this.player;
     this.trial?.abort('ヘリに乗ったので、タイムトライアルをやめました。');
     this.heli = h;

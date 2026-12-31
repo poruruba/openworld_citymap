@@ -13,6 +13,7 @@ export interface HudState {
   carName: string;
   gear: string; // the gear a car is in, or '' when there is none to show
   damage: number | null; // of the car driven, per cent
+  flying: boolean; // the damage is that of an aircraft, not of a car
   hurt: number; // of the player, per cent; goes on past 100
   fps: number;
 }
@@ -296,10 +297,10 @@ export class Hud {
       if (L.speedKmh !== s.speedKmh) this.speed.innerHTML = `${s.speedKmh}<small>km/h</small>`;
       if (L.carName !== s.carName) this.carName.textContent = s.carName;
       if (L.gear !== s.gear) this.gear.textContent = s.gear;
-      if (L.damage !== s.damage) {
-        this.damage.classList.toggle('hidden', s.damage === null); // aircraft take none
+      if (L.damage !== s.damage || L.flying !== s.flying) {
+        this.damage.classList.toggle('hidden', s.damage === null); // on foot there is none
         const d = s.damage ?? 0, fill = this.damage.querySelector<HTMLElement>('.bar > div')!;
-        this.damage.firstElementChild!.textContent = `車のダメージ ${d}%`;
+        this.damage.firstElementChild!.textContent = `${s.flying ? '機体' : '車'}のダメージ ${d}%`;
         fill.style.width = `${d}%`;
         fill.style.background = d >= 80 ? '#ff4a3a' : d >= 50 ? '#ff9a2e' : '#ffd23c';
       }
