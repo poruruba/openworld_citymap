@@ -2,7 +2,7 @@
  * "Anywhere in Japan": a slippy map of GSI tiles to choose a 2 km square on. The dev server downloads its map data
  * (see vite.config.ts), after which it is played and edited like any other cell.
  */
-import { CELL_ID, DEFAULT, ORIGIN, PLACE_SIZE, latticeLat, latticeStep, placeId, squareAt, addressLines, type Place } from '../world/cells';
+import { CELL_ID, DEFAULT, ORIGIN, PLACE_SIZE, cellUrl, latticeLat, latticeStep, placeId, squareAt, addressLines, type Place } from '../world/cells';
 import { downloadMap, savedMaps } from '../world/saved';
 
 const CSS = `
@@ -39,8 +39,7 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
     <div class="japan-bar">
       <b>マップ選択</b>
       <button class="go" disabled>この場所の地図をダウンロード</button>
-      <select><option value="">保存済みのマップ…</option></select>
-      <label><input type="checkbox" data-saved /> 保存済みのマップに色を付ける</label>
+      <button data-edit hidden>このマップを編集する</button>
       <button data-close>閉じる (Esc)</button>
       <span>格子の 1 マス（2km 四方）をクリックして選びます</span>
     </div>
@@ -48,14 +47,11 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
   document.body.append(root);
 
   const canvas = root.querySelector('canvas')!, ctx = canvas.getContext('2d')!;
-  const goButton = root.querySelector<HTMLButtonElement>('.go')!, list = root.querySelector('select')!;
+  const goButton = root.querySelector<HTMLButtonElement>('.go')!;
   const status = root.querySelector('span')!;
-  const savedBox = root.querySelector<HTMLInputElement>('[data-saved]')!;
-  savedBox.checked = localStorage.getItem('japan.savedFrames') !== 'off';
-  savedBox.onchange = () => {
-    localStorage.setItem('japan.savedFrames', savedBox.checked ? 'on' : 'off');
-    draw();
-  };
+  const editButton = root.querySelector<HTMLButtonElement>('[data-edit]')!;
+  // the editor is served by the dev server only, and on its own page the button above already does this
+  const canEdit = import.meta.env.DEV && !location.pathname.endsWith('/editor.html');
   let zoom = 13;
   const centre = from ? squareAt(from.lat, from.lon) : DEFAULT;
   let [cx, cy] = project(centre.lat, centre.lon); // the middle of the map, zoom-0 pixels
@@ -136,7 +132,7 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
       }
       ctx.strokeRect(x * k - left - s / 2, y * k - top - s / 2, s, s);
     };
-    if (savedBox.checked) for (const p of places) square(p.lat, p.lon, '#1a9c4a', 'rgba(26, 156, 74, 0.25)');
+    for (const p of places) square(p.lat, p.lon, '#1a9c4a', 'rgba(26, 156, 74, 0.25)');
     square(chosen.lat, chosen.lon, '#e0302a');
     ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center';
@@ -144,7 +140,7 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
     ctx.lineWidth = 4;
     ctx.strokeStyle = '#fff';
     ctx.fillStyle = '#0d6b30';
-    if (savedBox.checked && zoom >= 12)
+    if (zoom >= 12)
       for (const p of places) {
         const [x, y] = project(p.lat, p.lon);
         const lines = addressLines(p.name);
@@ -206,6 +202,7 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
     goButton.disabled = false;
     const map = saved(at);
     goButton.textContent = map ? 'このマップを開く' : 'この場所の地図をダウンロード';
+    editButton.hidden = !canEdit || !map; // only a saved map has something to edit
     status.textContent = map
       ? `「${map.name}」を選んでいます。ほかの場所はクリックして選びます`
       : `選んだ場所: 北緯 ${at.lat.toFixed(5)} 東経 ${at.lon.toFixed(5)}${zoom < 12 ? '（拡大すると正確に選べます）' : ''}`;
@@ -231,9 +228,12 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
       busy = false;
     }
   };
-  list.onchange = () => {
-    const place = places.find((p) => p.id === list.value);
-    if (place) open(place);
+  editButton.onclick = () => {
+    const map = saved(chosen);
+    if (!map) return;
+    const u = new URL(cellUrl(map.id, map.name));
+    u.pathname = u.pathname.replace(/[^/]*$/, 'editor.html');
+    window.open(u, '_blank', 'noopener'); // a new tab: what is being played here stays
   };
 
   // the keys belong to this screen while it is up (the game and the editor listen on the window too)
@@ -255,7 +255,6 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
   savedMaps().then((found) => {
     const untouched = chosen === centre;
     places = found;
-    for (const p of places) list.add(new Option(p.name, p.id));
     // the saved map covering the starting square, if there is one
     if (untouched) choose(places.find((p) => p.id === placeId(centre.lat, centre.lon)) ?? centre);
     draw();

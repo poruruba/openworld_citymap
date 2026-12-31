@@ -8,7 +8,7 @@ import type { Landmark } from '../world/landmarks';
 import type { Placed } from '../world/Models';
 
 export type Layer = 'building' | 'green' | 'water' | 'bare' | 'store' | 'road' | 'model' | 'landmark';
-export type Mode = 'pan' | 'select' | 'cut' | 'erase' | 'join' | 'detach' | 'lanes' | Layer;
+export type Mode = 'pan' | 'select' | 'cut' | 'erase' | 'join' | 'detach' | 'lanes' | 'type' | Layer;
 export interface Poly { pts: number[]; h?: number } // x,z pairs; h only on buildings
 export interface Store { x: number; z: number; kind: string; name: string; face?: number }
 /**
@@ -42,6 +42,8 @@ export const ed = {
   selected: null as Picked | null,
   draft: [] as number[], // polygon being drawn
   link: [] as number[], // new road being drawn: it starts on a road, and ends on one unless Enter is pressed
+  // the road clicked to start it: at a junction the point alone does not tell which of the roads there was meant
+  linkFrom: null as Road | null,
   spaceHeld: false, // pans for as long as it is down, in any mode
   loaded: false,
   savedAt: null as Op | null, // top of the undo stack at the last save

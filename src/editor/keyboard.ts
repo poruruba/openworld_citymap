@@ -10,7 +10,7 @@ import { draw } from './draw';
 
 const MODE_KEYS: Record<string, Mode> = {
   h: 'pan', v: 'select', b: 'building', g: 'green', w: 'water', a: 'bare', s: 'store',
-  r: 'road', c: 'cut', x: 'erase', j: 'join', u: 'detach', l: 'lanes',
+  r: 'road', c: 'cut', x: 'erase', j: 'join', u: 'detach', l: 'lanes', t: 'type',
 };
 
 function down(e: KeyboardEvent) {

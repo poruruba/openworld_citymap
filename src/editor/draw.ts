@@ -81,7 +81,7 @@ function drawAreas() {
 function drawRoads() {
   ctx.lineCap = ctx.lineJoin = 'round';
   for (const r of items.road as Road[]) {
-    ctx.strokeStyle = r.up && ed.mode === 'road' ? 'rgba(255, 130, 0, 0.95)' :ed.mode === 'lanes' && r.lanes ? ['', 'rgba(80, 220, 120, 0.9)', 'rgba(60, 170, 255, 0.9)', 'rgba(220, 90, 255, 0.9)'][r.lanes] : r.car ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 220, 150, 0.45)'; // orange: elevated
+    ctx.strokeStyle = !r.car && r.up === 2 ? 'rgba(60, 200, 230, 0.95)' /* footbridge */ : r.up && ed.mode === 'road' ?'rgba(255, 130, 0, 0.95)' :ed.mode === 'lanes' && r.lanes ? ['', 'rgba(80, 220, 120, 0.9)', 'rgba(60, 170, 255, 0.9)', 'rgba(220, 90, 255, 0.9)'][r.lanes] : r.car ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 220, 150, 0.45)'; // orange: elevated
     ctx.lineWidth = Math.max(1, r.w * view.scale * 0.8);
     trace(r.pts, false);
     ctx.stroke();
@@ -89,7 +89,7 @@ function drawRoads() {
   // which roads are one-way, and which way: a street drawn as two of these has a line for each direction
   if (ed.mode === 'lanes' || ed.mode === 'join') drawOneWays();
   // the joints, so it shows where one piece ends and the next begins
-  if (ed.mode === 'road' || ed.mode === 'cut' || ed.mode === 'erase' || ed.mode === 'join' || ed.mode === 'detach') {
+  if (ed.mode === 'road' || ed.mode === 'cut' || ed.mode === 'erase' || ed.mode === 'join' || ed.mode === 'detach' || ed.mode === 'type') {
     ctx.fillStyle = '#20c8ff';
     for (const r of items.road as Road[])
       for (const i of [0, r.pts.length - 2]) {

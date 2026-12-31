@@ -4,7 +4,7 @@ import type { Placed } from '../world/Models';
 import { $, canvas, ed, items, show, view, mouse, toWorld, round, clone, type Item, type Picked, type Poly, type Road, type Store } from './state';
 import { KINDS, pick, vertexAt, withCorner } from './kinds';
 import { roadAt, joinAt } from './roadQuery';
-import { cut, detach, finishLink, paint, setLanes } from './roadEdit';
+import { cut, detach, finishLink, paint, setKind, setLanes } from './roadEdit';
 import { commit, record, finishDraft } from './history';
 import { refresh, status } from './panel';
 import { openModels } from './models';
@@ -17,6 +17,7 @@ let drag: Drag | null = null;
 let laning = false; // lane count being dragged onto roads
 // a drag in the elevated mode: the value it gives, and the kind of road it keeps to, so that footpaths crossing a road are left alone
 let painting: { up: number; car: boolean } | null = null;
+let retyping: { car: boolean } | null = null; // the same for a drag changing the kind of road
 
 const pan = (e: PointerEvent) => {
   drag = { kind: 'pan', sx: e.clientX, sy: e.clientY };
@@ -39,6 +40,15 @@ const PRESS: Partial<Record<typeof ed.mode, (e: PointerEvent, x: number, z: numb
     painting = { up: r.up ? 0 : 1, car: r.car };
     paint(k, painting.up);
   },
+  type(e, x, z) {
+    const k = show.roads ? roadAt(x, z) : -1;
+    if (k < 0) return pan(e);
+    const r = items.road[k] as Road;
+    if (r.raw[0] === 7) return status('高速道路の種類は変えられません。');
+    retyping = { car: r.car };
+    setKind(k);
+    status('道の種類を変えました。');
+  },
   lanes(e, x, z) {
     const k = show.roads ? roadAt(x, z, true) : -1;
     if (k < 0) return pan(e);
@@ -53,7 +63,8 @@ const PRESS: Partial<Record<typeof ed.mode, (e: PointerEvent, x: number, z: numb
       if (!hit) pan(e);
       else {
         ed.link = [hit.x, hit.z];
-        status('次の点をクリックします。\n道の上をクリックすると繋がって完成です。');
+        ed.linkFrom = items.road[hit.k] as Road;
+        status(`${ed.linkFrom.car ? '車道' : '歩道'}から始めます。次の点をクリックします。\n道の上をクリックすると繋がって完成です。`);
       }
     } else if (hit) {
       ed.link.push(hit.x, hit.z);
@@ -133,6 +144,11 @@ function move(e: PointerEvent) {
     if (k >= 0) setLanes(k);
     return;
   }
+  if (retyping) {
+    const k = roadAt(mouse.x, mouse.z, retyping.car);
+    if (k >= 0) setKind(k);
+    return;
+  }
   if (painting) {
     const k = roadAt(mouse.x, mouse.z, painting.car);
     if (k >= 0) paint(k, painting.up);
@@ -169,6 +185,7 @@ function move(e: PointerEvent) {
 
 function up() {
   painting = null;
+  retyping = null;
   laning = false;
   if (drag && drag.kind !== 'pan' && drag.moved) record(drag.layer, drag.index, drag.before);
   drag = null;

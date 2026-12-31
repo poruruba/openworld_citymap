@@ -1,14 +1,94 @@
 import * as THREE from '../engine';
 import type { CollisionWorld } from './Collision';
-import { deckY } from './decks';
+import { deckY, isFootbridge } from './decks';
 import { LANE, SHOULDER } from './lanes';
 import { GeoBuilder, canvasTexture } from './meshes';
 import type { RoadIndex } from './RoadIndex';
 import { WorldData, Edge, terrainHeight } from './WorldData';
 
+const STAIR_GRADE = 0.15; // rise per metre from which a path is drawn as stairs
+const RISER = 0.17; // height of one step, roughly
+
+/** Steps filling one piece of path, from its end a0-a1 (left, right) to its end b0-b1; each is [x, y, z]. */
+function addStairs(b: GeoBuilder, a0: number[], a1: number[], b0: number[], b1: number[]) {
+  const from = (a0[1] + a1[1]) / 2, rise = (b0[1] + b1[1]) / 2 - from;
+  const count = Math.max(1, Math.round(Math.abs(rise) / RISER));
+  const tread = new THREE.Color(0xb4b0a6), side = new THREE.Color(0x7d7a73), nosing = new THREE.Color(0xe6e2d4);
+  const quad = (points: number[][], n: number[], color: THREE.Color) => {
+    const [p, q, r, s] = points.map((v) => b.vert(v[0], v[1], v[2], n[0], n[1], n[2], 0, 0, color));
+    b.quad(p, q, r, s);
+  };
+  const along = (p: number[], q: number[], t: number, y: number) => [p[0] + (q[0] - p[0]) * t, y, p[2] + (q[2] - p[2]) * t];
+  const len = Math.hypot(b0[0] - a0[0], b0[2] - a0[2]) || 1, dx = (b0[0] - a0[0]) / len, dz = (b0[2] - a0[2]) / len;
+  for (let k = 0; k < count; k++) {
+    const t0 = k / count, t1 = (k + 1) / count, y = from + (rise * (k + 0.5)) / count, low = y - RISER * 2;
+    const l0 = along(a0, b0, t0, y), r0 = along(a1, b1, t0, y), l1 = along(a0, b0, t1, y), r1 = along(a1, b1, t1, y);
+    quad([l0, r0, r1, l1], [0, 1, 0], tread);
+    // a pale edge along the lower side of the tread, so that the steps show from above too
+    const [e0, e1] = rise > 0 ? [t0, t0 + 0.22 / count] : [t1 - 0.22 / count, t1];
+    quad([along(a0, b0, e0, y + 0.004), along(a1, b1, e0, y + 0.004), along(a1, b1, e1, y + 0.004), along(a0, b0, e1, y + 0.004)], [0, 1, 0], nosing);
+    // faces down on all four sides close the gaps to the next step and to the ground
+    const down = (p: number[]) => [p[0], low, p[2]];
+    quad([l0, r0, down(r0), down(l0)], [-dx, 0, -dz], side);
+    quad([r1, l1, down(l1), down(r1)], [dx, 0, dz], side);
+    quad([l1, l0, down(l0), down(l1)], [dz, 0, -dx], side);
+    quad([r0, r1, down(r1), down(r0)], [-dz, 0, dx], side);
+  }
+}
+
+/** The footbridges and the stairs and ramps up to them: what is painted and railed as one structure. */
+function footbridgeParts(data: WorldData) {
+  const parts = new Set(data.edges.filter(isFootbridge));
+  for (const e of parts) // a Set keeps growing while it is walked
+    for (const n of [e.a, e.b]) {
+      const h = deckY(e.deck!, n === e.a ? 0 : e.len);
+      if (h - terrainHeight(data, data.nodes[n * 2], data.nodes[n * 2 + 1]) < 1) continue; // down on the ground here
+      for (const id of data.adj[n]) {
+        const o = data.edges[id];
+        if (o.car || !o.deck || o.elevated) continue; // an elevated walkway keeps its own look
+        // only what goes down from here: a walkway carrying on level is not part of the footbridge unless marked so
+        if (deckY(o.deck, o.a === n ? o.len : 0) < h - 0.5) parts.add(o);
+      }
+    }
+  return parts;
+}
+
+/** Columns under the footbridges, at both ends of each piece and every 18 m or so, but never in a road. */
+function buildPiers(data: WorldData, index: RoadIndex, collision: CollisionWorld, group: THREE.Group) {
+  const columns: THREE.BufferGeometry[] = [];
+  for (const e of data.edges) {
+    if (!isFootbridge(e)) continue;
+    const count = Math.max(1, Math.round(e.len / 18)), p = e.pts;
+    for (let k = 0; k <= count; k++) {
+      // a little in from the ends, where the stairs are
+      let s = Math.min(e.len - 0.6, Math.max(0.6, (e.len * k) / count)), i = 0;
+      while (i + 4 < p.length && s > Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1])) {
+        s -= Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+        i += 2;
+      }
+      const len = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) || 1;
+      const x = p[i] + ((p[i + 2] - p[i]) * s) / len, z = p[i + 1] + ((p[i + 3] - p[i + 1]) * s) / len;
+      const road = index.nearest(x, z, (o) => o.car, 24);
+      if (road && road.dist < road.edge.w / 2 + 0.7) continue;
+      const foot = terrainHeight(data, x, z) - 0.3, top = e.deck!.y[0] - 0.5;
+      if (top - foot < 1.5) continue;
+      const g = new THREE.BoxGeometry(0.5, top - foot, 0.5).toNonIndexed();
+      g.translate(x, (top + foot) / 2, z);
+      columns.push(g);
+      collision.addPoly([x - 0.25, z - 0.25, x + 0.25, z - 0.25, x + 0.25, z + 0.25, x - 0.25, z + 0.25], top, foot);
+    }
+  }
+  if (!columns.length) return;
+  const mesh = new THREE.Mesh(THREE.mergeGeometries(columns), new THREE.MeshStandardMaterial({ color: 0x4f7f8c, roughness: 0.7 }));
+  mesh.castShadow = mesh.receiveShadow = true;
+  group.add(mesh);
+}
+
 /** Slab and side walls of the elevated roads; the walls also stop cars and people from dropping off. */
 function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionWorld, group: THREE.Group) {
-  const b = new GeoBuilder(), white = new THREE.Color(1, 1, 1);
+  const concrete = new GeoBuilder(), painted = new GeoBuilder(), white = new THREE.Color(1, 1, 1);
+  const footbridge = footbridgeParts(data);
+  let b = concrete; // the one the edge in hand goes into
   type P = [number, number, number];
   // a flat quad seen from the side `n` points to
   const face = (p: P, q: P, r: P, t: P, n: P) => {
@@ -20,7 +100,8 @@ function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionW
   const WALL = 2 / 3, THICK = 0.25; // wall height above the road and its width
   for (const e of data.edges) {
     if (!e.deck) continue;
-    const slab = e.car ? 0.9 : 0.35, half = e.w / 2, lift = 0.07 + (6 - e.k) * 0.012, p = e.pts;
+    const part = footbridge.has(e);
+    const half = e.w / 2, lift = 0.07 + (6 - e.k) * 0.012, p = e.pts;
     // samples along the edge, each with its way outwards: mitred at bends so that neighbouring pieces meet
     const at: { x: number; z: number; s: number; ox: number; oz: number }[] = [];
     let run = 0, last: [number, number] | null = null;
@@ -62,6 +143,11 @@ function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionW
     for (let k = 0; k < at.length - 1; k++) {
       const u = at[k], v = at[k + 1];
       const y0 = deckY(e.deck, u.s) + lift, y1 = deckY(e.deck, v.s) + lift;
+      // a footbridge has a girder under it, and on each side a low edge with a handrail instead of a wall; where the
+      // path up to it has reached the ground, it is an ordinary path again
+      const railed = part && (y0 + y1) / 2 - terrainHeight(data, (u.x + v.x) / 2, (u.z + v.z) / 2) > 0.5;
+      b = railed ? painted : concrete;
+      const slab = e.car ? 0.9 : railed ? 0.6 : 0.35, side_h = railed ? 0.12 : WALL;
       const point = (q: typeof u, y: number, o: number): P => [q.x + q.ox * o, y, q.z + q.oz * o];
       // a low ramp of a path stops at a road, and so must its sides
       if (!e.car && index.onCarRoad((u.x + v.x) / 2, (u.z + v.z) / 2, (y0 + y1) / 2 - lift, half)) continue;
@@ -76,12 +162,20 @@ function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionW
         const covered = [[u.x, u.z, y0], [(u.x + v.x) / 2, (u.z + v.z) / 2, my], [v.x, v.z, y1]].some(([x, z, y]) =>
           index.covers(x + ox * (half + THICK), z + oz * (half + THICK), y, e.id, false, -0.3, 2.5, true)); // well into it, not just alongside
         const open = covered || my - terrainHeight(data, mx, mz) < 1;
-        const top0 = y0 + (open ? 0 : WALL), top1 = y1 + (open ? 0 : WALL);
+        const top0 = y0 + (open ? 0 : side_h), top1 = y1 + (open ? 0 : side_h);
         face(point(u, y0 - slab, outer), point(v, y1 - slab, outer), point(v, top1, outer), point(u, top0, outer), [ox, 0, oz]);
         // no kerb across the mouth of a joining road
         if (!covered) face(point(u, top0, inner), point(v, top1, inner), point(v, top1, outer), point(u, top0, outer), [0, 1, 0]);
         if (open) continue;
         face(point(u, y0 - 0.1, inner), point(v, y1 - 0.1, inner), point(v, top1, inner), point(u, top0, inner), [-ox, 0, -oz]);
+        if (railed) {
+          const mid = (half + THICK / 2) * side, q = { ...u, s: u.s };
+          // two rails, seen from both sides, and a post at the start of each piece
+          for (const [from, to] of [[0.95, 1.05], [0.5, 0.56]])
+            for (const way of [1, -1]) face(point(u, y0 + from, mid), point(v, y1 + from, mid), point(v, y1 + to, mid), point(u, y0 + to, mid), [ox * way, 0, oz * way]);
+          const along = { ...q, x: u.x + (v.x - u.x) * 0.08, z: u.z + (v.z - u.z) * 0.08 };
+          for (const way of [1, -1]) face(point(u, y0, mid), point(along, y0, mid), point(along, y0 + 1.05, mid), point(u, y0 + 1.05, mid), [ox * way, 0, oz * way]);
+        }
         const ring = [point(u, 0, inner), point(v, 0, inner), point(v, 0, outer), point(u, 0, outer)].flatMap((q) => [q[0], q[2]]);
         // the collision world wants the outline wound one way
         let area = 0;
@@ -91,10 +185,12 @@ function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionW
       }
     }
   }
-  if (!b.idx.length) return;
-  const mesh = new THREE.Mesh(b.build(), new THREE.MeshStandardMaterial({ color: 0xa9abad, roughness: 0.95 }));
-  mesh.castShadow = mesh.receiveShadow = true;
-  group.add(mesh);
+  for (const [shape, color] of [[concrete, 0xa9abad], [painted, 0x6fa3ae]] as const) {
+    if (!shape.idx.length) continue;
+    const mesh = new THREE.Mesh(shape.build(), new THREE.MeshStandardMaterial({ color, roughness: 0.95 }));
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
 }
 
 interface RoadSite {
@@ -159,6 +255,7 @@ export function buildRoads({ data, index, collision, group, rng, cutTerrain }: R
     return k;
   };
   const rb = mats.map(() => new GeoBuilder());
+  const stairs = new GeoBuilder();
   const tmp: number[] = [];
   for (const e of data.edges) {
     const b = rb[e.lanes ? lanedMat(e) : e.k >= 6 ? 4 : e.k === 5 ? 3 : e.k >= 3 ? 2 : e.oneway ? (e.w >= 6 ? 1 : 2) : 0];
@@ -188,7 +285,13 @@ export function buildRoads({ data, index, collision, group, rng, cutTerrain }: R
       const R = b.vert(rx, ry, rz, 0, 1, 0, 1, run / 10, white);
       // a road has priority: no path is drawn on it (one well above or below it still is)
       const hidden = i > 0 && !e.car && index.onCarRoad((x + tmp[i * 2 - 2]) / 2, (z + tmp[i * 2 - 1]) / 2, (ly + ry) / 2 - lift, half);
-      if (i > 0 && !hidden) b.quad(prevL, prevR, R, L);
+      // a path too steep to be a slope is drawn as stairs (for looks only: it is still walked as a slope)
+      const rise = (ly + ry) / 2 - (lastL[1] + lastR[1]) / 2;
+      // not along the side of a bank, where level steps would be half buried and half in the air
+      const level = Math.abs(ly - ry) < 0.5 && Math.abs(lastL[1] - lastR[1]) < 0.5;
+      const stair = i > 0 && !hidden && !e.car && level && Math.abs(rise) > STAIR_GRADE *Math.hypot(x - tmp[i * 2 - 2], z - tmp[i * 2 - 1]);
+      if (stair) addStairs(stairs, lastL, lastR, [lx, ly, lz], [rx, ry, rz]);
+      else if (i > 0 && !hidden) b.quad(prevL, prevR, R, L);
       prevL = L; prevR = R;
       // keep the ground under this stretch of road below its surface
       const curL = [lx, ly, lz], curR = [rx, ry, rz];
@@ -201,7 +304,8 @@ export function buildRoads({ data, index, collision, group, rng, cutTerrain }: R
               const l0 = lastL[k] + (curL[k] - lastL[k]) * (s / along), r0 = lastR[k] + (curR[k] - lastR[k]) * (s / along);
               return l0 + (r0 - l0) * (t / across);
             };
-            cutTerrain(at(0), at(2), at(1) - 0.05);
+            // the treads of stairs are level, partly below the line of the slope
+            cutTerrain(at(0), at(2), at(1) - 0.05 - (stair ? RISER + Math.abs(ly - ry) / 2 : 0));
           }
       }
       lastL = curL; lastR = curR;
@@ -226,6 +330,12 @@ export function buildRoads({ data, index, collision, group, rng, cutTerrain }: R
     b.idx.push(c, first, prev);
   }
   buildDeckSides(data, index, collision, group);
+  buildPiers(data, index, collision, group);
+  if (stairs.idx.length) {
+    const mesh = new THREE.Mesh(stairs.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }));
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
   rb.forEach((b, k) => {
     if (!b.idx.length) return;
     const mesh = new THREE.Mesh(b.build(), mats[k]);

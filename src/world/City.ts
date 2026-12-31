@@ -9,6 +9,7 @@ import { BOUND, mulberry32 } from '../config';
 import { CollisionWorld } from './Collision';
 import { WorldData, Edge, terrainHeight } from './WorldData';
 import { Stores } from './Stores';
+import { buildTolls } from './Tolls';
 import { Railway, layLines } from './Railway';
 import { LANE } from './lanes';
 import { waterMesh } from './Water';
@@ -387,6 +388,7 @@ export class City {
 
     this.stores = new Stores(data, this);
     this.group.add(this.stores.group);
+    this.group.add(buildTolls(data, this));
     this.railway = new Railway(lines, this);
     this.group.add(this.railway.group);
 

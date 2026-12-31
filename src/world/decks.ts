@@ -205,7 +205,41 @@ function waterBridges(data: WorldData) {
   return low;
 }
 
+/**
+ * The value of `bridge` (e[8] of map.json) that makes a path a footbridge, set in the editor. What is marked is the
+ * walkway at the top: it is level from end to end, and the paths joined to it climb up to it (see joinPaths).
+ */
+export const FOOTBRIDGE = 2;
+const FOOTBRIDGE_HEIGHT = 4; // metres from the ground to the walkway, 3.4 m clear under the girder
+export const isFootbridge = (e: { car: boolean; bridge: number }) => !e.car && e.bridge === FOOTBRIDGE;
+
+/** Give each footbridge, with all the walkway joined to it, one height: clear of the ground at its higher end. */
+function levelFootbridges(data: WorldData, ground: (x: number, z: number) => number, all: Set<Edge>) {
+  const left = new Set(all);
+  for (const first of all) {
+    if (!left.delete(first)) continue;
+    const group = [first];
+    for (const e of group) // grows while it is walked
+      for (const n of [e.a, e.b]) for (const id of data.adj[n]) if (left.delete(data.edges[id])) group.push(data.edges[id]);
+    const at = (n: number) => ground(data.nodes[n * 2], data.nodes[n * 2 + 1]);
+    const nodes = group.flatMap((e) => [e.a, e.b]);
+    const ends = nodes.filter((n) => nodes.indexOf(n) === nodes.lastIndexOf(n));
+    let level = Math.max(...(ends.length ? ends : nodes).map(at)) + FOOTBRIDGE_HEIGHT;
+    // never into a rise of the ground between the ends
+    for (const e of group) for (let s = 0; s <= e.len; s += STEP) level = Math.max(level, ground(...pointAlong(e, s)) + 0.5);
+    for (const e of group) {
+      const count = Math.max(1, Math.ceil(e.len / STEP));
+      e.bridge = FOOTBRIDGE;
+      e.deck = { step: e.len / count, y: new Float32Array(count + 1).fill(level) };
+    }
+  }
+}
+
 export function buildDecks(data: WorldData, ground: (x: number, z: number) => number) {
+  // footbridges have rules of their own: out of the way of those for roads until the end
+  const footbridges = new Set(data.edges.filter(isFootbridge));
+  for (const e of footbridges) e.bridge = 0;
+  for (const e of data.edges) e.elevated = !e.car && !!e.bridge; // before the rules below add to `bridge`
   // a short gap between two elevated stretches would only make a dip: raise it too
   for (const [n, e] of ends(data)) {
     const gap = onward(data, e, n, JOIN);
@@ -330,9 +364,10 @@ export function buildDecks(data: WorldData, ground: (x: number, z: number) => nu
   }
   for (const [n, r] of ramps) if (anchors.has(n)) for (const { e } of r.path) e.bridge ||= r.layer;
   smoothExpressways(data, ground, over, crossings);
+  levelFootbridges(data, ground, footbridges);
 }
 
-const PATH_GRADE = 0.2; // steps and ramps up to a footbridge
+const PATH_GRADE = 0.5; // steps up to a footbridge, as steep as real stairs
 
 /**
  * Make the roads at a junction arrive at one height. The rules above work road by road, so some can end up higher than

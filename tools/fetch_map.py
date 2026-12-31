@@ -188,7 +188,7 @@ ROAD_CLASS = {  # class id, default width (m), cars allowed, AI traffic allowed
     'trunk': (0, 9, 1, 1), 'primary': (0, 9, 1, 1), 'secondary': (1, 8, 1, 1), 'tertiary': (2, 6.5, 1, 1),
     'trunk_link': (2, 5, 1, 1), 'primary_link': (2, 5, 1, 1), 'secondary_link': (2, 5, 1, 1), 'tertiary_link': (2, 5, 1, 1),
     'unclassified': (3, 5, 1, 0), 'residential': (3, 4.5, 1, 0), 'living_street': (3, 4.5, 1, 0), 'service': (4, 3, 1, 0),
-    'pedestrian': (5, 6, 0, 0), 'footway': (6, 2.4, 0, 0), 'path': (6, 2.2, 0, 0), 'steps': (6, 2.4, 0, 0), 'cycleway': (6, 2.4, 0, 0),
+    'pedestrian': (5, 5, 0, 0), 'footway': (6, 1.8, 0, 0), 'path': (6, 1.6, 0, 0), 'steps': (6, 1.8, 0, 0), 'cycleway': (6, 1.8, 0, 0),
 }
 
 

@@ -91,6 +91,8 @@ function placeDownload(): Plugin {
                 await python('fetch_map.py', id);
                 log('店舗を取得中');
                 await python('fetch_stores.py', id).catch(() => log('店舗は取得できませんでした（店なしで続けます）'));
+                log('料金所を取得中');
+                await python('fetch_tolls.py', id).catch(() => log('料金所は取得できませんでした（料金所なしで続けます）'));
                 place = { id, name: await nameOf(lat, lon), lat, lon };
                 writeFileSync(index, JSON.stringify([...read(), place]));
                 log(`完了 ${place.name}（${Math.round((Date.now() - started) / 1000)}秒）`);
