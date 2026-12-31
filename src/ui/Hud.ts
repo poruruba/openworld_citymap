@@ -204,33 +204,33 @@ function trialRow(start: () => void) {
   return { wrap, go };
 }
 
-/** When playing together: the name the others see over this player. */
-function nameRow() {
-  const row = el('label', 'gfx', '<span>名前（LAN 対戦）</span>'), input = document.createElement('input');
-  input.maxLength = 12;
-  input.value = playerName();
-  input.placeholder = '名前を入力';
-  input.style.cssText = 'font:inherit;padding:6px 10px;border-radius:8px;border:0;width:12em';
-  input.oninput = () => setPlayerName(input.value.trim());
-  row.append(input);
-  return row;
-}
-
-/** How much damage: for driving about, and for a race one makes. */
-function damageRow() {
-  const row = el('div', 'gfx', '<span>ダメージ</span>');
-  const buttons = DAMAGE_LEVELS.map((l) => {
-    const b = el('button', '', l.name) as HTMLButtonElement;
-    b.onclick = () => {
-      setOwnLevel(l.id);
-      paint();
-      window.dispatchEvent(new Event('damagelevel')); // a race being gathered for takes it over
-    };
-    row.append(b);
-    return b;
-  });
-  const paint = () => buttons.forEach((b, i) => b.classList.toggle('on', DAMAGE_LEVELS[i].id === ownLevel()));
-  paint();
+/**
+ * How much damage there is (for driving about, and for a race one makes) and, when playing together, the name the
+ * others see over this player: on one line, the damage at the right.
+ */
+function playerRow() {
+  const row = el('div', 'gfx');
+  const style = 'font:inherit;padding:6px 10px;border-radius:8px;border:0';
+  if (MULTI) {
+    const input = document.createElement('input');
+    input.maxLength = 12;
+    input.value = playerName();
+    input.placeholder = '名前を入力';
+    input.style.cssText = `${style};width:12em`;
+    input.oninput = () => setPlayerName(input.value.trim());
+    row.append(el('span', '', '名前（LAN 対戦）'), input);
+  }
+  const label = el('span', '', 'ダメージ');
+  label.style.marginLeft = 'auto';
+  const select = document.createElement('select');
+  select.style.cssText = style;
+  for (const l of DAMAGE_LEVELS) select.add(new Option(l.name, l.id));
+  select.value = ownLevel();
+  select.onchange = () => {
+    setOwnLevel(select.value);
+    window.dispatchEvent(new Event('damagelevel')); // a race being gathered for takes it over
+  };
+  row.append(label, select);
   return row;
 }
 
@@ -251,10 +251,9 @@ export function showTitle(root: HTMLElement, onStart: () => void) {
     onStart();
   };
   const trial = trialRow(start);
-  if (MULTI) card.append(nameRow());
   card.append(
+    playerRow(),
     trial.wrap,
-    damageRow(),
     cellRow(),
     graphicsRow(backend, { level: () => level, set: (l) => saveLevel((level = l)) }, (text) => (note.textContent = text)),
     note,
