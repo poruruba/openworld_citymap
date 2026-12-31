@@ -33,6 +33,8 @@ const GEAR_TOPS = [15, 30, 50, 80, 120, 144];
 export const GEARS = GEAR_TOPS.length;
 const PLAYER_REVERSE_TOP = 15 / 3.6; // m/s backwards, for the player
 const PLAYER_ACCEL = 0.5; // share of the car's full acceleration that the player gets (lower = gentler)
+// too high a gear for the speed: the share of the pull left at a standstill, rising to all of it at the top of the gear below
+const LUG_PULL = [1, 0.5, 0.33, 0.24, 0.18, 0.15];
 const push = { x: 0, z: 0 };
 const probe = { x: 0, z: 0 };
 
@@ -53,6 +55,8 @@ export class Vehicle {
   /** The driver is the one looking: not drawn. */
   seenFromInside = false;
   impact = 0; // strongest hit this frame (m/s), read by effects and audio
+  damage = 0; // 0..100 per cent, from the player's driving; at 100 the car has broken down and has only first gear
+  private hitAt = 0; // seconds left in which a further knock is part of the last one
   ai: any = null; // owned by Traffic
   roll = 0;
   pitch = 0;
@@ -69,6 +73,39 @@ export class Vehicle {
     this.mesh.rotation.order = 'YXZ';
     this.radius = this.spec.wid * 0.5 + 0.12;
     this.animate(0);
+  }
+
+  get broken() {
+    return this.damage >= 100;
+  }
+
+  harm(amount: number) {
+    this.damage = Math.min(100, this.damage + amount);
+  }
+
+  /**
+   * Damage from the player's driving in this frame: knocks against anything, and the way driven off the roads.
+   * Returns the per cent it comes to, which whoever is inside suffers too.
+   */
+  wear(dt: number, offRoad: boolean) {
+    this.hitAt -= dt;
+    let amount = offRoad ? Math.abs(this.speed) * dt * 0.15 : 0; // 0.15 % a metre
+    if (this.impact > 3 && this.hitAt <= 0) {
+      amount += (this.impact - 2) * 1.5;
+      this.hitAt = 0.5;
+    }
+    this.harm(amount);
+    return amount;
+  }
+
+  /** Whether any of the four wheels is past the edge of the road. */
+  offRoad(city: City) {
+    const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
+    const long = this.spec.len * 0.31, side = this.spec.wid / 2 - 0.15;
+    for (const a of [long, -long])
+      for (const b of [side, -side])
+        if (!city.onRoad(this.pos.x + fx * a + fz * b, this.pos.z + fz * a - fx * b, this.pos.y)) return true;
+    return false;
   }
 
   get speed() {
@@ -122,6 +159,7 @@ export class Vehicle {
     let vl = this.vx * sx + this.vz * sz;
 
     let thr = this.driver === 'none' ? 0 : this.throttle;
+    if (this.broken) this.gear = 1;
     const offroad = false;
     const maxSpeed = s.maxSpeed * (offroad ? 0.55 : 1);
     if (thr > 0) {
@@ -131,7 +169,12 @@ export class Vehicle {
         const cap = player ? (maxSpeed * GEAR_TOPS[this.gear - 1]) / GEAR_TOPS[GEARS - 1] : maxSpeed;
         // the player's engine still pulls at the top speed, else drag would stop the car short of it
         const accel = s.accel * (player ? PLAYER_ACCEL : 1), pull = maxSpeed * (player ? 1.5 : 1);
-        if (vf <= cap) vf = Math.min(cap, vf + accel * thr * Math.max(0, 1 - vf / pull) * dt);
+        let lug = 1;
+        if (player && this.gear > 1) {
+          const enough = (maxSpeed * GEAR_TOPS[this.gear - 2]) / GEAR_TOPS[GEARS - 1], low = LUG_PULL[this.gear - 1];
+          lug = low + (1 - low) * clamp(vf / enough, 0, 1);
+        }
+        if (vf <= cap) vf = Math.min(cap, vf + Math.max(0.8, accel * lug) * thr * Math.max(0, 1 - vf / pull) * dt);
       }
     } else if (thr < 0) {
       if (vf > 0.5) vf += 24 * dt * thr; // brakes

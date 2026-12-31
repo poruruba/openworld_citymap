@@ -4,6 +4,7 @@
  */
 import { CELL_ID, ORIGIN, PLACE_SIZE, cellUrl, latticeLat, latticeStep, placeId, squareAt, addressLines, type Place } from '../world/cells';
 import { downloadMap, savedMaps } from '../world/saved';
+import { active, courseName, lonLat, pointName } from '../world/courses';
 
 const CSS = `
 .japan { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #10141c; color: #e8ecf2; font: 13px/1.5 "Yu Gothic UI", Meiryo, sans-serif; }
@@ -151,6 +152,36 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
           ctx.fillText(text, x * k - left, ly);
         });
       }
+    drawCourse(k, left, top);
+  }
+
+  /** While a time trial is on, the line at the top says which. */
+  function tell() {
+    if (active) status.textContent = `タイムトライアル: ${courseName(active)}（地図の丸印がスタートとゴール）`;
+  }
+
+  /** The start and the goal of the time trial being driven. */
+  function drawCourse(k: number, left: number, top: number) {
+    if (!active) return;
+    const pins = ([['スタート', active.start, '#0a8f86'], ['ゴール', active.goal, '#d18b00']] as const).map(([text, p, color]) => {
+      const at = lonLat(p), [x, y] = project(at.lat, at.lon);
+      return { text: `${text}: ${pointName(p)}`, color, x: x * k - left, y: y * k - top };
+    });
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const p of pins) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 9, 0, 6.3);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.lineWidth = 5;
+      ctx.strokeText(p.text, p.x, p.y - 20);
+      ctx.fillText(p.text, p.x, p.y - 20);
+    }
   }
 
   function setZoom(to: number, sx = canvas.clientWidth / 2, sy = canvas.clientHeight / 2) {
@@ -251,13 +282,25 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
   window.addEventListener('resize', draw);
   root.querySelector<HTMLButtonElement>('[data-close]')!.onclick = close;
 
+  if (active && !from) {
+    // bring the course into view if this map is too far from it to show both ends
+    const ends = [active.start, active.goal].map((p) => {
+      const at = lonLat(p);
+      return project(at.lat, at.lon);
+    });
+    const k = 2 ** zoom, w = canvas.clientWidth / 2 - 80, h = canvas.clientHeight / 2 - 40;
+    if (ends.some(([x, y]) => Math.abs(x - cx) * k > w || Math.abs(y - cy) * k > h)) [cx, cy] = [(ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2];
+  }
+
   choose(centre);
+  tell();
   draw();
   savedMaps().then((found) => {
     const untouched = chosen === centre;
     places = found;
     // the saved map covering the starting square, if there is one
     if (untouched) choose(places.find((p) => p.id === placeId(centre.lat, centre.lon)) ?? centre);
+    tell();
     draw();
   });
 }

@@ -95,6 +95,8 @@ function placeDownload(): Plugin {
                 await python('fetch_tolls.py', id).catch(() => log('料金所は取得できませんでした（料金所なしで続けます）'));
                 log('トンネルを取得中');
                 await python('fetch_tunnels.py', id).catch(() => log('トンネルは取得できませんでした（トンネルなしで続けます）'));
+                log('施設を取得中');
+                await python('fetch_spots.py', id).catch(() => log('施設は取得できませんでした（タイムトライアルの候補になりません）'));
                 place = { id, name: await nameOf(lat, lon), lat, lon };
                 writeFileSync(index, JSON.stringify([...read(), place]));
                 log(`完了 ${place.name}（${Math.round((Date.now() - started) / 1000)}秒）`);

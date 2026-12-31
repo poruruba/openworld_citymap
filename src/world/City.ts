@@ -584,6 +584,11 @@ export class City {
     return { x: px, z: pz, y: deckAt(hit.edge, px, pz) ?? this.groundHeight(px, pz) };
   }
 
+  /** Whether a wheel at (x, z), height y, is on a road for cars (and not under or over one): no further out than its edge. */
+  onRoad(x: number, z: number, y: number) {
+    return this.roads.covers(x, z, y, -1, true, 0.1, 3);
+  }
+
   /** A point on the carriageway near (x,z): used for mission targets and parked vehicles. */
   roadSpot(x: number, z: number) {
     const h = this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel && e.k <= 4) ?? this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel, 2000)!;

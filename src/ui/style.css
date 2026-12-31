@@ -26,6 +26,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .speed small { font-size: 16px; font-weight: 600; margin-left: 4px; opacity: 0.8; }
 .gear { font-size: 44px; font-weight: 800; line-height: 1.15; color: #ffd23c; }
 .carname { font-size: 14px; opacity: 0.85; }
+.damage { font-size: 13px; margin-top: 6px; }
+.hurt { font-size: 14px; margin-top: 4px; text-align: right; text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8); }
+.damage .bar { height: 8px; margin-top: 3px; background: rgba(0, 0, 0, 0.55); border-radius: 4px; overflow: hidden; }
+.damage .bar > div { height: 100%; }
 .hud-br .bar { margin-left: auto; width: 160px; }
 .hud-br .bar > div { background: linear-gradient(90deg, #f5a623, #ffd76a); }
 
@@ -46,9 +50,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .subtitle { margin: 2px 0 22px; opacity: 0.75; letter-spacing: 4px; font-size: 13px; }
 .btn { display: block; width: 100%; margin: 9px 0; padding: 13px; font-size: 17px; font-weight: 700; color: #fff; background: linear-gradient(90deg, #ff4fa0, #ff7a59); border: 0; border-radius: 10px; cursor: pointer; font-family: inherit; }
 .btn.alt { background: rgba(255, 255, 255, 0.12); }
+.btn.alt.on { background: var(--accent2); color: #08131a; box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.35); }
 .btn:hover { filter: brightness(1.15); }
+.starts { display: flex; gap: 10px; }
+.trial-pick { margin: 0 0 10px; }
 .gfx { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; font-size: 13.5px; }
 .gfx > span { opacity: 0.75; white-space: nowrap; margin-right: 4px; }
+.gfx button:disabled { opacity: 0.4; cursor: default; }
 .gfx button { flex: 1; padding: 9px 6px; font-size: 14px; font-weight: 700; color: #fff; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; cursor: pointer; font-family: inherit; }
 .gfx button.on { background: linear-gradient(90deg, #ff4fa0, #ff7a59); border-color: transparent; }
 .gfx-note { font-size: 12px; opacity: 0.6; text-align: left; margin: 2px 0 0; }

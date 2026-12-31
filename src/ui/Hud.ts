@@ -2,6 +2,7 @@ import { IS_IOS, LOW_MEM_DEVICE } from '../engine';
 import { City } from '../world/City';
 import { CELL_ID, CELL_NAME, cellUrl } from '../world/cells';
 import { openJapanPicker } from './japanPicker';
+import { DISTANCES, addCourse, courseName, goToStart, length, loadCourses, randomCourse, saveCourses, setActive } from '../world/courses';
 import { GRAPHICS_LEVELS, GRAPHICS_LABEL, GraphicsLevel, savedLevel, saveLevel } from '../core/Graphics';
 
 export interface HudState {
@@ -11,6 +12,8 @@ export interface HudState {
   speedKmh: number | null;
   carName: string;
   gear: string; // the gear a car is in, or '' when there is none to show
+  damage: number | null; // of the car driven, per cent
+  hurt: number; // of the player, per cent; goes on past 100
   fps: number;
 }
 export interface Blip {
@@ -123,6 +126,58 @@ function cellRow() {
   return b;
 }
 
+/**
+ * The start button and the time trial switch of the title screen. With the switch on, choose a distance for a course at
+ * random on the maps that are here; the start button then starts at it. `go` is what the start button does.
+ */
+function trialRow(start: () => void) {
+  const wrap = el('div', ''), buttons = el('div', 'starts'), body = el('div', 'trial-pick hidden'), found = el('div', '');
+  let picked: Awaited<ReturnType<typeof randomCourse>> = null;
+  const open = button('タイムトライアル OFF', true, () => {
+    const on = !body.classList.toggle('hidden');
+    open.textContent = `タイムトライアル ${on ? 'ON' : 'OFF'}`;
+    open.classList.toggle('on', on);
+    open.setAttribute('aria-pressed', String(on));
+    if (!on) {
+      setActive(null);
+      picked = null;
+      found.textContent = '';
+    }
+  });
+  open.setAttribute('aria-pressed', 'false');
+  const distances = el('div', 'gfx', '<span>距離</span>');
+  const choose = async (metres: number) => {
+    for (const b of distances.querySelectorAll('button')) b.disabled = true;
+    found.textContent = 'コースを選んでいます…';
+    setActive(null);
+    picked = null;
+    const course = await randomCourse(metres, 'prius');
+    for (const b of distances.querySelectorAll('button')) b.disabled = false;
+    if (!course) return void (found.textContent = `ダウンロードしてある地図の中に、約${length(metres)}のコースが見つかりませんでした。`);
+    if (body.classList.contains('hidden')) return; // switched off meanwhile
+    picked = course;
+    setActive(course); // for the map picker to show
+    found.textContent = courseName(course);
+  };
+  for (const m of DISTANCES) {
+    const b = el('button', '', m < 1000 ? `約${m}m` : `約${m / 1000}km`) as HTMLButtonElement;
+    b.onclick = () => choose(m);
+    distances.append(b);
+  }
+  body.append(distances, found);
+  const go = () => {
+    if (body.classList.contains('hidden')) return start();
+    if (!picked) return void (found.textContent ||= '距離を選んでください。');
+    const saved = loadCourses();
+    addCourse(saved, picked);
+    saveCourses(saved);
+    goToStart(picked);
+  };
+  buttons.append(button('スタート', false, go), open);
+  wrap.append(buttons, body);
+  return { wrap, go };
+}
+
 /** The title screen. It needs no map, so nothing of the town is loaded until Start is pressed. */
 export function showTitle(root: HTMLElement, onStart: () => void) {
   const q = new URLSearchParams(location.search).get('backend')?.toLowerCase();
@@ -135,11 +190,13 @@ export function showTitle(root: HTMLElement, onStart: () => void) {
   const start = () => {
     if (done) return;
     done = true;
+    setActive(null); // not a time trial after all
     overlay.remove();
     onStart();
   };
+  const trial = trialRow(start);
   card.append(
-    button('スタート', false, start),
+    trial.wrap,
     cellRow(),
     graphicsRow(backend, { level: () => level, set: (l) => saveLevel((level = l)) }, (text) => (note.textContent = text)),
     note,
@@ -153,7 +210,8 @@ export function showTitle(root: HTMLElement, onStart: () => void) {
     if (done) return;
     if (document.querySelector('.japan')) return void requestAnimationFrame(poll); // choosing a place
     const held = Array.from(navigator.getGamepads?.() ?? []).some((p) => p?.buttons[0]?.pressed || p?.buttons[9]?.pressed);
-    if (held && !was) return start();
+    if (held && !was) trial.go();
+    if (done) return;
     was = held;
     requestAnimationFrame(poll);
   };
@@ -162,6 +220,7 @@ export function showTitle(root: HTMLElement, onStart: () => void) {
 
 export class Hud {
   private clock = el('div', 'clock');
+  private hurt = el('div', 'hurt');
   private fps = el('div', 'fps');
   private map = document.createElement('canvas');
   private ctx: CanvasRenderingContext2D;
@@ -170,6 +229,7 @@ export class Hud {
   private speed = el('div', 'speed');
   private carName = el('div', 'carname');
   private gear = el('div', 'gear');
+  private damage = el('div', 'damage', '<span></span><div class="bar"><div></div></div>');
   private prompt = el('div', 'prompt hidden');
   private notes = el('div', 'notes');
   private overlay = el('div', 'overlay hidden');
@@ -182,13 +242,13 @@ export class Hud {
 
   constructor(root: HTMLElement, private city: City) {
     const tr = el('div', 'hud-tr');
-    tr.append(this.clock);
+    tr.append(this.clock, this.hurt);
     const bl = el('div', 'hud-bl');
     this.map.className = 'minimap';
     this.map.width = this.map.height = 200;
     this.ctx = this.map.getContext('2d')!;
     bl.append(this.map, this.district);
-    this.br.append(this.speed, this.gear, this.carName);
+    this.br.append(this.speed, this.gear, this.carName, this.damage);
     this.hudRoot.append(this.fps, tr, bl, this.br, this.prompt, this.notes);
     root.append(this.hudRoot, this.bigMap, this.overlay);
     // minimap base: the aerial photo with the road network drawn over it
@@ -228,6 +288,17 @@ export class Hud {
       if (L.speedKmh !== s.speedKmh) this.speed.innerHTML = `${s.speedKmh}<small>km/h</small>`;
       if (L.carName !== s.carName) this.carName.textContent = s.carName;
       if (L.gear !== s.gear) this.gear.textContent = s.gear;
+      if (L.damage !== s.damage) {
+        this.damage.classList.toggle('hidden', s.damage === null); // aircraft take none
+        const d = s.damage ?? 0, fill = this.damage.querySelector<HTMLElement>('.bar > div')!;
+        this.damage.firstElementChild!.textContent = `車のダメージ ${d}%`;
+        fill.style.width = `${d}%`;
+        fill.style.background = d >= 80 ? '#ff4a3a' : d >= 50 ? '#ff9a2e' : '#ffd23c';
+      }
+    }
+    if (L.hurt !== s.hurt) {
+      this.hurt.textContent = `あなたのダメージ ${s.hurt}%`;
+      this.hurt.style.color = s.hurt >= 80 ? '#ff4a3a' : s.hurt >= 50 ? '#ff9a2e' : '';
     }
     if (L.fps !== s.fps) this.fps.textContent = `${s.fps} FPS · ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
     this.last = { ...s };

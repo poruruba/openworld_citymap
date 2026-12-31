@@ -9,6 +9,7 @@ const WALK = 4.2, RUN = 7.6, JUMP = 6.8, GRAVITY = 21, RADIUS = 0.38;
 const push = { x: 0, z: 0 };
 
 export class Player {
+  damage = 0; // per cent; adds up without limit
   readonly char = new Character({ model: 'man' });
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();

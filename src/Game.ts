@@ -24,6 +24,7 @@ import { GamepadControls } from './core/Gamepad';
 import { BOUND, clamp } from './config';
 import { askNextMap } from './ui/mapEdge';
 import { savePhoto } from './ui/photo';
+import { TimeTrial } from './ui/trial';
 import { addModels } from './world/Models';
 
 /** Anything the player can fly: both classes expose the same controls-and-state interface. */
@@ -57,6 +58,7 @@ export class Game {
   readonly effects: Effects;
   readonly player = new Player();
   readonly hud: Hud;
+  readonly trial: TimeTrial;
   readonly touch: TouchControls;
   private pad: GamepadControls;
   readonly vehicles: Vehicle[] = [];
@@ -103,6 +105,7 @@ export class Game {
     this.effects = new Effects(this.scene);
     this.hud = new Hud(uiRoot, this.city);
     this.hud.backend = this.renderer.backend;
+    this.trial = new TimeTrial(this, uiRoot);
     this.touch = new TouchControls(uiRoot, this.input);
     this.pad = new GamepadControls(this.input);
     this.gfx = new Graphics(this.renderer, this.scene, this.camera, this.env, this.city);
@@ -156,7 +159,7 @@ export class Game {
       if (this.state === 'playing') this.input.lock();
     });
     this.input.onLockChange = (locked) => {
-      if (!locked && this.state === 'playing' && !this.edgeAsked) this.pause();
+      if (!locked && this.state === 'playing' && !this.edgeAsked && !this.trial.open) this.pause();
     };
     this.hud.setVisible(false);
     this.state = 'menu'; // until beginPlay (the title screen is shown before the game is made)
@@ -238,9 +241,12 @@ export class Game {
     const mode = this.heli ? 'air' : car ? 'car' : 'foot';
     const hit = mode === 'air' ? null : this.city.nearestRoad(pos.x, pos.z, (e) => mode === 'foot' || e.car, 30);
     const road = hit && hit.dist < hit.edge.w / 2 + 1.5 ? pos.y - this.city.groundHeight(pos.x, pos.z) : undefined;
+    this.trial.save();
     askNextMap(
       {
         road,
+        damage: car?.damage,
+        hurt: p.damage,
         x: pos.x, z: pos.z, dx, dz,
         heading: this.heli?.heading ?? car?.heading ?? p.heading,
         mode,
@@ -274,8 +280,23 @@ export class Game {
     this.hud.notify('このマップの中に引き返します。');
   }
 
+  /** Flying, or going round on the big wheel. */
+  get busy() {
+    return !!this.heli || !!this.wheel?.riding;
+  }
+
+  /** To the start of a time trial: a fresh car there with the player in it, in place of the one being driven. */
+  warpTo(x: number, z: number, heading: number, kind: string, road: number) {
+    const p = this.player;
+    this.boarding = null;
+    for (const v of [...this.vehicles]) if (v === p.vehicle || Math.hypot(v.pos.x - x, v.pos.z - z) < 12) this.removeVehicle(v);
+    p.vehicle = null;
+    this.enterAt(x, z, heading, 'car', kind, road);
+    this.edgeArmed = false; // a start at the edge of the map does not ask straight away
+  }
+
   /** Arriving from the map next door (see ui/mapEdge.ts): carry on from the same spot, the same way. */
-  enterAt(x: number, z: number, heading: number, mode: string, kind: string, road?: number) {
+  enterAt(x: number, z: number, heading: number, mode: string, kind: string, road?: number, damage = 0, hurt = 0) {
     // the same spot on the ground, only just inside; off the roads it stays there, only moved out of a building
     x = clamp(x, 3 - BOUND.x, BOUND.x - 3);
     z = clamp(z, 3 - BOUND.z, BOUND.z - 3);
@@ -284,9 +305,11 @@ export class Game {
     if (spot) ({ x, z } = spot);
     else if (this.city.collision.pointBlocked(x, 0, z, mode === 'car' ? 1.6 : 0.5)) ({ x, z } = this.city.clearSpot(x, z, mode === 'car' ? 3 : 1));
     const p = this.player;
+    p.damage = hurt;
     if (mode === 'car') {
       const v = this.addVehicle((kind || 'prius') as VehicleKind, x, z, heading);
       if (spot) v.settle(this.city, spot.y);
+      v.harm(damage);
       p.pos.copy(v.pos);
       this.takeSeat(v);
     } else p.pos.set(x, spot ? this.city.roadHeight(x, z, spot.y) : this.city.groundHeight(x, z), z);
@@ -431,14 +454,17 @@ export class Game {
     }
     // M: the whole map with where we are; the town holds still while it is up, and Esc / P only close it
     const esc = this.input.wasPressed('Escape') || this.input.wasPressed('KeyP'), m = this.input.wasPressed('KeyM');
-    if (this.state === 'playing' && (m || (esc && this.hud.mapOpen))) this.toggleMap();
+    // the result of a time trial stays up until closed
+    if (this.trial.open) {
+      if (esc) this.trial.close();
+    } else if (this.state === 'playing' && (m || (esc && this.hud.mapOpen))) this.toggleMap();
     else if (esc) {
       if (this.state === 'playing') this.pause();
       else if (this.state === 'paused') this.resume();
     }
     this.touch.update(mode, this.state === 'playing');
     if (this.state === 'playing') {
-      if (!this.hud.mapOpen && !this.edgeAsked) {
+      if (!this.hud.mapOpen && !this.edgeAsked && !this.trial.open) {
         this.step(dt);
         this.checkEdge();
       }
@@ -522,6 +548,7 @@ export class Game {
         if (!rolling) car.handbrake = true;
       }
     }
+    this.trial.update(dt);
     this.traffic.update(dt);
     const grip = this.env.grip;
     for (const v of this.vehicles) v.update(dt, this.city, grip);
@@ -536,6 +563,11 @@ export class Game {
         this.effects.sparks(v.pos.x + Math.sin(v.heading) * 2, v.pos.y + 0.7, v.pos.z + Math.cos(v.heading) * 2, Math.min(14, Math.round(v.impact)));
       }
       if (v === car && v.impact > 0) this.rig.shake = Math.min(0.8, v.impact * 0.04);
+    }
+    if (car) {
+      const was = car.broken;
+      p.damage += car.wear(dt, car.offRoad(this.city));
+      if (car.broken && !was) this.breakDown();
     }
 
     // --- characters
@@ -607,7 +639,7 @@ export class Game {
         if (this.heli.pos.y - this.city.groundHeight(this.heli.pos.x, this.heli.pos.z) < 0.6 && this.heli.airspeed < 3) this.prompt = ['E', `${this.heli.title}から降りる`];
       } else if (this.wheel?.riding) this.prompt = ['E', '観覧車から降りる（Shift で早送り）'];
       else if (this.nearHeli) this.prompt = ['E', `${this.nearHeli.title}に乗る`];
-      else if (!car && near) this.prompt = ['E', `${near.spec.name}に乗る${near.driver === 'ai' ? '（強奪）' : ''}`];
+      else if (!car && near) this.prompt = ['E', `${near.spec.name}に乗る${near.broken ? '（故障車）' : near.driver === 'ai' ? '（強奪）' : ''}`];
       else if (!car && this.wheel?.canBoard(p.pos)) this.prompt = ['E', '観覧車に乗る'];
       else if (car && this.carHint > 0) this.prompt = ['E', `${car.spec.name}から降りる<br><b>R / F</b>シフトアップ / ダウン（パッド: Y / X）`];
     }
@@ -619,6 +651,8 @@ export class Game {
       speedKmh: car ? Math.round(Math.abs(car.speed) * 3.6) : this.heli ? Math.round(this.heli.airspeed * 3.6) : null,
       carName: car ? car.spec.name : this.heli ? this.heli.title + '  高度 ' + Math.round(this.heli.pos.y) + 'm' : '',
       gear: car ? (car.speed < -0.5 ? 'R' : car.gear + '速') : '',
+      damage: car ? Math.floor(car.damage) : null,
+      hurt: Math.floor(p.damage),
       fps: this.fps,
     });
     if (++this.mapTick % 2 === 0) {
@@ -631,6 +665,7 @@ export class Game {
   private collectBlips(out: Blip[]) {
     const p = this.player;
     if (this.wheel) out.push({ x: this.wheel.x, z: this.wheel.z, color: '#ff7ac8', shape: 'diamond', size: 4, clampEdge: true });
+    this.trial.blips(out);
     for (const v of this.vehicles) {
       if (v === p.vehicle) continue;
       if (Math.abs(v.pos.x - p.pos.x) < 160 && Math.abs(v.pos.z - p.pos.z) < 160)
@@ -733,6 +768,18 @@ export class Game {
     this.audio.door();
   }
 
+  private breakDown() {
+    this.hud.notify('車が故障しました。1速しか入りません。', 'warn');
+  }
+
+  /** Until then (playTime, s), a further blow to the player on foot is part of the last one. */
+  private hurtUntil = 0;
+  private hurt(amount: number) {
+    if (this.playTime < this.hurtUntil) return;
+    this.hurtUntil = this.playTime + 1;
+    this.player.damage += amount;
+  }
+
   private onVehicleHit = (a: Vehicle, b: Vehicle, impact: number) => {
     const mine = this.player.vehicle;
     if (!mine || (a !== mine && b !== mine)) return;
@@ -765,6 +812,7 @@ export class Game {
           p.onGround = false;
           this.rig.shake = 0.5;
           this.audio.crash(closing, 0);
+          this.hurt((closing - 2) * 1.5);
         }
       }
     }
@@ -778,6 +826,7 @@ export class Game {
       t.model.setNight(this.env.night);
       // a train shoves whoever stands in its way
       if (this.state !== 'playing' || p.vehicle || p.inHeli || !t.hits(p.pos)) continue;
+      this.hurt(20);
       p.vel.y = 4;
       p.onGround = false;
       p.vel.x += (Math.random() - 0.5) * 6 + t.speed * 0.3;
@@ -800,6 +849,7 @@ export class Game {
 
   enterHeli(h: Aircraft) {
     const p = this.player;
+    this.trial?.abort('ヘリに乗ったので、タイムトライアルをやめました。');
     this.heli = h;
     h.piloted = true;
     p.inHeli = true;
@@ -844,7 +894,13 @@ export class Game {
   onPedRunOver(_ped: Ped, v: Vehicle, closing: number) {
     const p = this.player;
     this.audio.crash(closing * 0.8, Math.hypot(v.pos.x - p.pos.x, v.pos.z - p.pos.z));
-    if (v.driver === 'player') this.peds.scareAround(v.pos.x, v.pos.z, 18);
+    if (v.driver === 'player') {
+      const was = v.broken;
+      v.harm(15);
+      p.damage += 15;
+      if (v.broken && !was) this.breakDown();
+      this.peds.scareAround(v.pos.x, v.pos.z, 18);
+    }
   }
 
   // ------------------------------------------------------------------ test hooks

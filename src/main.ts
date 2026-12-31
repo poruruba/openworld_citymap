@@ -33,13 +33,14 @@ function load() {
         game.beginPlay();
         if (enter) {
           const [x, z, heading] = enter.map(Number);
-          if ([x, z, heading].every(Number.isFinite)) game.enterAt(x, z, heading, enter[3] ?? 'foot', enter[4] ?? '', enter[7] ? Number(enter[7]) : undefined);
+          if ([x, z, heading].every(Number.isFinite)) game.enterAt(x, z, heading, enter[3] ?? 'foot', enter[4] ?? '', enter[7] ? Number(enter[7]) : undefined, Number(enter[8]) || 0, Number(enter[9]) || 0);
           if (enter.length > 6) game.env.carryOver(Number(enter[5]), enter[6]);
           // a reload from here on starts at the title again
           const u = new URL(location.href);
           u.searchParams.delete('enter');
           history.replaceState(null, '', u);
         }
+        game.trial.resume(!!enter);
       }
       // exposed for debugging and automated browser checks
       (window as any).__game = game;
