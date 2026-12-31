@@ -79,7 +79,7 @@ function buildPiers(data: WorldData, index: RoadIndex, collision: CollisionWorld
     }
   }
   if (!columns.length) return;
-  const mesh = new THREE.Mesh(THREE.mergeGeometries(columns), new THREE.MeshStandardMaterial({ color: 0x4f7f8c, roughness: 0.7 }));
+  const mesh = new THREE.Mesh(THREE.mergeGeometries(columns), new THREE.MeshStandardMaterial({ color: 0x968b7a, roughness: 0.7 }));
   mesh.castShadow = mesh.receiveShadow = true;
   group.add(mesh);
 }
@@ -185,7 +185,7 @@ function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionW
       }
     }
   }
-  for (const [shape, color] of [[concrete, 0xa9abad], [painted, 0x6fa3ae]] as const) {
+  for (const [shape, color] of [[concrete, 0xa9abad], [painted, 0xb7ac9b]] as const) {
     if (!shape.idx.length) continue;
     const mesh = new THREE.Mesh(shape.build(), new THREE.MeshStandardMaterial({ color, roughness: 0.95 }));
     mesh.castShadow = mesh.receiveShadow = true;
