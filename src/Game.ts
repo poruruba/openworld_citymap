@@ -218,7 +218,7 @@ export class Game {
   }
   private toggleMap() {
     const open = !this.hud.mapOpen, p = this.player, riding = this.heli ?? p.vehicle;
-    if (open) this.hud.showMap(p.pos.x, p.pos.z, riding ? riding.heading : p.heading);
+    if (open) this.hud.showMap(p.pos.x, p.pos.z, riding ? riding.heading : p.heading, this.trial.pins());
     else this.hud.hideMap();
     this.audio.setPaused(open);
   }

@@ -4,9 +4,9 @@
  */
 import * as THREE from '../engine';
 import type { Game } from '../Game';
-import type { Blip } from './Hud';
+import type { Blip, Pin } from './Hud';
 import { CELL_ID } from '../world/cells';
-import { RUN, clock, courseName, goToStart, here, length, loadCourses, saveCourses, score, setActive, type Course, type Result, type Run, type Saved } from '../world/courses';
+import { RUN, clock, courseName, goToStart, here, length, loadCourses, pointName, saveCourses, score, setActive, type Course, type Result, type Run, type Saved } from '../world/courses';
 
 const REACH = 9; // metres from the goal that count as there
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -141,6 +141,13 @@ export class TimeTrial {
     );
     mesh.position.set(x, this.game.city.groundHeight(x, z) + c.goal.rise + 7, z);
     this.markers.add(mesh);
+  }
+
+  /** The start and the goal of the run, for the whole map. */
+  pins(): Pin[] {
+    const c = this.course();
+    if (!c || !this.run) return [];
+    return ([['スタート', c.start, '#0a8f86'], ['ゴール', c.goal, '#d18b00']] as const).map(([text, p, color]) => ({ ...here(p), color, label: `${text}: ${pointName(p)}` }));
   }
 
   blips(out: Blip[]) {

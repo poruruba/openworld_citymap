@@ -16,6 +16,14 @@ export interface HudState {
   hurt: number; // of the player, per cent; goes on past 100
   fps: number;
 }
+/** A named mark on the whole map, in the metres of this cell. */
+export interface Pin {
+  x: number;
+  z: number;
+  color: string;
+  label: string;
+}
+
 export interface Blip {
   x: number;
   z: number;
@@ -343,11 +351,39 @@ export class Hud {
   }
 
   /** The whole cell from the air, north up, with an arrow where the player is and which way they face. */
-  showMap(px: number, pz: number, heading: number) {
+  showMap(px: number, pz: number, heading: number, pins: Pin[] = []) {
     const { hx, hz } = this.city.data, canvas = document.createElement('canvas');
     const w = (canvas.width = this.photo.width), h = (canvas.height = this.photo.height), ctx = canvas.getContext('2d')!;
     ctx.drawImage(this.photo, 0, 0);
     const k = w / 1000;
+    ctx.save();
+    ctx.font = `bold ${26 * k}px sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const pin of pins) {
+      // one off this map is shown at its edge, in the direction it lies from the player
+      let dx = pin.x - px, dz = pin.z - pz, t = 1;
+      const mx = hx * 0.97, mz = hz * 0.97;
+      if (dx) t = Math.min(t, ((dx > 0 ? mx : -mx) - px) / dx);
+      if (dz) t = Math.min(t, ((dz > 0 ? mz : -mz) - pz) / dz);
+      t = Math.max(0, t);
+      const x = ((px + dx * t + hx) / (2 * hx)) * w, y = ((pz + dz * t + hz) / (2 * hz)) * h;
+      ctx.beginPath();
+      ctx.arc(x, y, 14 * k, 0, 6.3);
+      ctx.fillStyle = pin.color;
+      ctx.fill();
+      ctx.lineWidth = 3 * k;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      const text = t < 1 ? `${pin.label}（マップの外）` : pin.label;
+      const tw = ctx.measureText(text).width, tx = x + 18 * k + tw > w ? x - 18 * k - tw : x + 18 * k;
+      const ty = Math.max(18 * k, Math.min(h - 18 * k, y));
+      ctx.lineWidth = 5 * k;
+      ctx.strokeText(text, tx, ty);
+      ctx.fillStyle = '#16181f';
+      ctx.fillText(text, tx, ty);
+    }
+    ctx.restore();
     ctx.translate(((px + hx) / (2 * hx)) * w, ((pz + hz) / (2 * hz)) * h);
     ctx.lineWidth = 4 * k;
     ctx.strokeStyle = '#ff2d2d';
