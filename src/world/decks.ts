@@ -364,7 +364,110 @@ export function buildDecks(data: WorldData, ground: (x: number, z: number) => nu
   }
   for (const [n, r] of ramps) if (anchors.has(n)) for (const { e } of r.path) e.bridge ||= r.layer;
   smoothExpressways(data, ground, over, crossings);
+  levelPathBridges(data, ground, over);
   levelFootbridges(data, ground, footbridges);
+}
+
+const DIP = 2; // metres the ground has to fall below the level line for a path bridge to span it
+
+/**
+ * The way on from a path bridge's end at `node` to the higher ground it starts from: the paths carrying straight on,
+ * as far as the ground keeps climbing. `length` is the metres from `node` to the highest point met.
+ */
+function uphill(data: WorldData, ground: (x: number, z: number) => number, from: Edge, node: number) {
+  const path: { e: Edge; node: number; d: number }[] = [];
+  let top = ground(data.nodes[node * 2], data.nodes[node * 2 + 1]), length = 0, d = 0;
+  while (d < JOIN) {
+    const [hx, hz] = heading(from, node);
+    let next: Edge | null = null, best = -0.75; // no bend sharper than about 40 degrees
+    for (const id of data.adj[node]) {
+      const o = data.edges[id];
+      if (o === from || o.car || o.elevated || path.some((s) => s.e === o)) continue;
+      const [ox, oz] = heading(o, node), c = hx * ox + hz * oz;
+      if (c < best) {
+        best = c;
+        next = o;
+      }
+    }
+    if (!next) break;
+    path.push({ e: next, node, d });
+    let fell = false;
+    for (let s = 0; !fell; s = Math.min(next.len, s + STEP)) {
+      const h = ground(...pointAlong(next, node === next.a ? s : next.len - s));
+      if (h > top + 0.05) {
+        top = h;
+        length = d + s;
+      }
+      fell = h < top - 0.5 || d + s >= JOIN;
+      if (s >= next.len) break;
+    }
+    if (fell) break;
+    d += next.len;
+    node = next.a === node ? next.b : next.a;
+    from = next;
+  }
+  return { path, top, length };
+}
+
+/**
+ * A path marked elevated over a dip (a road in a cutting, a valley) runs straight from the high ground on one side to
+ * that on the other, including the paths that lead down to it from there. Path bridges joined to road bridges, or
+ * crossing an expressway, keep the heights those gave them.
+ */
+function levelPathBridges(data: WorldData, ground: (x: number, z: number) => number, over: Set<Edge>) {
+  const left = new Set(data.edges.filter((e) => e.elevated));
+  for (const first of left) {
+    left.delete(first);
+    const group = [first];
+    for (const e of group) // grows while it is walked
+      for (const n of [e.a, e.b]) for (const id of data.adj[n]) if (left.delete(data.edges[id])) group.push(data.edges[id]);
+    const touching = group.flatMap((e) => [e.a, e.b]);
+    if (touching.some((n) => data.adj[n].some((id) => data.edges[id].car && data.edges[id].bridge))) continue;
+    if (group.some((e) => over.has(e))) continue;
+    // only a plain run with two ends
+    const ends = touching.filter((n) => touching.indexOf(n) === touching.lastIndexOf(n));
+    if (ends.length !== 2) continue;
+    const run: { e: Edge; node: number }[] = []; // the group in order from ends[0]
+    for (let n = ends[0]; run.length < group.length; ) {
+      const e = group.find((g) => (g.a === n || g.b === n) && !run.some((r) => r.e === g));
+      if (!e) break;
+      run.push({ e, node: n });
+      n = e.a === n ? e.b : e.a;
+    }
+    if (run.length !== group.length) continue;
+    const span = run.reduce((sum, r) => sum + r.e.len, 0);
+    const last = run[run.length - 1];
+    const head = uphill(data, ground, run[0].e, ends[0]), tail = uphill(data, ground, last.e, ends[1]);
+    const total = head.length + span + tail.length;
+    const line = (s: number) => head.top + ((tail.top - head.top) * s) / (total || 1); // s: metres from the head's top
+
+    // the pieces to set, each with the metres along the line at a distance into it from `node`
+    const parts: { e: Edge; node: number; s: (into: number) => number }[] = [];
+    let at = head.length;
+    for (const { e, node } of run) {
+      const start = at;
+      parts.push({ e, node, s: (into) => start + into });
+      at += e.len;
+    }
+    for (const { e, node, d } of head.path) parts.push({ e, node, s: (into) => head.length - d - into });
+    for (const { e, node, d } of tail.path) parts.push({ e, node, s: (into) => head.length + span + d + into });
+
+    const sampled = parts.map(({ e, node, s }) => {
+      const count = Math.max(1, Math.ceil(e.len / STEP)), step = e.len / count;
+      const g = Float32Array.from({ length: count + 1 }, (_v, i) => ground(...pointAlong(e, i * step)));
+      const y = g.map((h, i) => {
+        const along = s(node === e.a ? i * step : e.len - i * step);
+        return along >= 0 && along <= total ? Math.max(h, line(along)) : h;
+      });
+      return { e, step, g, y };
+    });
+    if (!sampled.some(({ g, y }) => y.some((h, i) => h - g[i] > DIP))) continue;
+    for (const { e, step, y } of sampled) {
+      if (y.every((h, i) => h - ground(...pointAlong(e, i * step)) < 0.05) && !e.elevated) continue;
+      e.deck = { step, y };
+      e.bridge ||= 1;
+    }
+  }
 }
 
 const PATH_GRADE = 0.5; // steps up to a footbridge, as steep as real stairs
