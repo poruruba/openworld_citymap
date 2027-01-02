@@ -220,7 +220,13 @@ export class City {
     this.roads = new RoadIndex(data);
     buildRoads({ data, index: this.roads, collision: this.collision, group: this.group, rng, cutTerrain: cutTerrain! });
     terrainGeo!.computeVertexNormals(); // after the road cuttings
-    if (this.tunnels) buildTunnels(this.tunnels, data, terrainGeo!, this.collision, this.group);
+    if (this.tunnels)
+      buildTunnels(this.tunnels, data, terrainGeo!, this.collision, this.group, (x, z, y) => {
+        const hit = this.nearestRoad(x, z, (e) => e.car && !e.tunnel, 14);
+        if (!hit || hit.dist > hit.edge.w / 2 + 2) return null;
+        const surface = this.roadHeight(x, z, y + 4.8);
+        return surface > y + 2 ? surface : null; // lower than that is the same road, not one passing over
+      });
 
     // ---------- buildings: extruded real footprints
     const styles = [0, 1, 2, 3].map((s) => facade(s, rng));

@@ -380,7 +380,11 @@ function openGround(geo: THREE.BufferGeometry, tunnels: Tunnels) {
 }
 
 /** Open the ground and build the inside of every tunnel, with walls that stop cars. */
-export function buildTunnels(tunnels: Tunnels, data: WorldData, terrain: THREE.BufferGeometry, collision: CollisionWorld, group: THREE.Group) {
+export function buildTunnels(
+  tunnels: Tunnels, data: WorldData, terrain: THREE.BufferGeometry, collision: CollisionWorld, group: THREE.Group,
+  /** The surface of a road passing over (x, z) above a tunnel's road at height y; null if there is none. */
+  over: (x: number, z: number, y: number) => number | null,
+) {
   openGround(terrain, tunnels);
   const ground = (x: number, z: number) => terrainHeight(data, x, z);
   const white = new THREE.Color(1, 1, 1);
@@ -418,6 +422,9 @@ export function buildTunnels(tunnels: Tunnels, data: WorldData, terrain: THREE.B
     }
     const half = e.w / 2 + WALL_OUT;
     const y = at.map((q) => deckY(e.deck!, q.s));
+    // how high the bore may stand: an underpass just below a road must stay under that road's surface
+    const passed = at.map((q, i) => Math.min(...[-half, 0, half].map((o) => over(q.x + q.ox * o, q.z + q.oz * o, y[i]) ?? Infinity)));
+    const high = y.map((h, i) => Math.min(HEIGHT, passed[i] - h - 0.35));
     // under a roof where the ground is over the whole bore; an open cutting where it is not
     const buried = (k: number) => k >= 0 && k < at.length - 1 && [k, k + 1].every((i) => ground(at[i].x, at[i].z) - y[i] > HEIGHT + 0.6);
     // and the roof comes out a little way from the hill, over the ragged edge of the opened ground
@@ -428,9 +435,9 @@ export function buildTunnels(tunnels: Tunnels, data: WorldData, terrain: THREE.B
       const along = [u.s / 12, v.s / 12];
       const roofed = covered(k);
       quad(floor, [point(u, y[k] - 0.08, half), point(v, y[k + 1] - 0.08, half), point(v, y[k + 1] - 0.08, -half), point(u, y[k] - 0.08, -half)], [[0, 0], [0, 1], [1, 1], [1, 0]]);
-      if (roofed) quad(roof, [point(u, y[k] + HEIGHT, half), point(v, y[k + 1] + HEIGHT, half), point(v, y[k + 1] + HEIGHT, -half), point(u, y[k] + HEIGHT, -half)], [[0, along[0]], [0, along[1]], [1, along[1]], [1, along[0]]]);
+      if (roofed) quad(roof, [point(u, y[k] + high[k], half), point(v, y[k + 1] + high[k + 1], half), point(v, y[k + 1] + high[k + 1], -half), point(u, y[k] + high[k], -half)], [[0, along[0]], [0, along[1]], [1, along[1]], [1, along[0]]]);
       // the top and, below, the outsides of the part that stands out in the open
-      const bare = roofed && !buried(k);
+      const bare = roofed && !buried(k) && passed[k] === Infinity && passed[k + 1] === Infinity;
       if (bare) quad(open, [point(u, y[k] + HEIGHT + 0.3, half + 0.3), point(v, y[k + 1] + HEIGHT + 0.3, half + 0.3), point(v, y[k + 1] + HEIGHT + 0.3, -half - 0.3), point(u, y[k] + HEIGHT + 0.3, -half - 0.3)], [[0, 0], [0, 1], [1, 1], [1, 0]]);
       for (const side of [1, -1]) {
         const o = half * side;
@@ -439,24 +446,24 @@ export function buildTunnels(tunnels: Tunnels, data: WorldData, terrain: THREE.B
           quad(open, [point(u, y[k] - 0.3, outer), point(v, y[k + 1] - 0.3, outer), point(v, y[k + 1] + HEIGHT + 0.3, outer), point(u, y[k] + HEIGHT + 0.3, outer)], [[0, 0], [0, 1], [1, 1], [1, 0]]);
         if (inTheWay(u.x + u.ox * o, u.z + u.oz * o, y[k], e) || inTheWay(v.x + v.ox * o, v.z + v.oz * o, y[k + 1], e)) continue;
         // in the open the wall only holds back the ground
-        const top = (i: number, q: typeof u) => (roofed ? y[i] + HEIGHT : Math.min(y[i] + HEIGHT, Math.max(y[i] + 0.7, ground(q.x + q.ox * o, q.z + q.oz * o) + 0.4)));
+        const top = (i: number, q: typeof u) => (roofed ? y[i] + high[i] : Math.min(y[i] + high[i], Math.max(y[i] + 0.7, ground(q.x + q.ox * o, q.z + q.oz * o) + 0.4)));
         const t0 = top(k, u), t1 = top(k + 1, v);
         quad(roofed ? wall : open, [point(u, y[k] - 0.3, o), point(v, y[k + 1] - 0.3, o), point(v, t1, o), point(u, t0, o)], [[0, along[0]], [0, along[1]], [1, along[1]], [1, along[0]]]);
         const ring = [point(u, 0, o), point(v, 0, o), point(v, 0, o + 0.3 * side), point(u, 0, o + 0.3 * side)].flatMap((q) => [q[0], q[2]]);
         let area = 0;
         for (let q = 0, j = 6; q < 8; j = q, q += 2) area += ring[j] * ring[q + 1] - ring[q] * ring[j + 1];
         if (area < 0) ring.splice(0, 8, ring[6], ring[7], ring[4], ring[5], ring[2], ring[3], ring[0], ring[1]);
-        collision.addPoly(ring, Math.max(y[k], y[k + 1]) + HEIGHT, Math.min(y[k], y[k + 1]) - 0.5);
+        collision.addPoly(ring, Math.max(y[k] + high[k], y[k + 1] + high[k + 1]), Math.min(y[k], y[k + 1]) - 0.5);
       }
       // the face round a mouth, which hides the ragged edge of the opened ground
       if (k === 0 || covered(k) === covered(k - 1)) continue;
       const face = (o0: number, o1: number, h0: number, h1: number) =>
         quad(open, [point(u, h0, o0), point(u, h0, o1), point(u, h1, o1), point(u, h1, o0)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
       // over the roof, where it is in no one's way; and beside the mouth, unless another road runs there
-      face(-half - WING, half + WING, y[k] + HEIGHT, y[k] + HEIGHT + 2.4);
+      if (passed[k] === Infinity) face(-half - WING, half + WING, y[k] + HEIGHT, y[k] + HEIGHT + 2.4);
       for (const side of [1, -1])
         if (![1, WING / 2 + 0.5, WING].some((o) => inTheWay(u.x + u.ox * (half + o) * side, u.z + u.oz * (half + o) * side, y[k], e)))
-          face(half * side, (half + WING) * side, y[k] - 0.3, y[k] + HEIGHT);
+          face(half * side, (half + WING) * side, y[k] - 0.3, y[k] + high[k]);
     }
   }
 
