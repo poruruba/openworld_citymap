@@ -38,6 +38,10 @@ export interface WorldData {
   landmarks?: Landmark[] | null; // as set in the editor
   /** Toll gates, [x, z, name, 1 for an ETC gantry] (see tools/fetch_tolls.py). */
   tolls?: [number, number, string, number][];
+  /** Filling stations, [x, z, name, brand, outline of the lot] (see tools/fetch_fuel.py). */
+  fuel?: [number, number, string, string, number[]][];
+  /** Where the expressway ways lead, and the names of their junctions (see tools/fetch_forks.py). */
+  forks?: { ways: [string, string, number[]][]; junctions: [number, number, string][] } | null;
   tunnels?: RawTunnel[]; // as in tunnels.json, added to the roads when the city is built
   origin: [number, number]; // latitude and longitude of the middle of the map
   nodes: Float32Array;
@@ -67,11 +71,16 @@ function image(name: string) {
   });
 }
 
+/** Whether the buildings of the map now loaded are from PLATEAU, which then has to be credited. */
+export let usesPlateau = false;
+
 export async function loadWorld(): Promise<WorldData> {
   // optional: a map baked without it simply has no chain stores
   const storesRaw: any[] = await fetch(url('stores.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
   const landmarks = await fetch(url('landmarks.json')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const tolls = await fetch(url('tolls.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const forks = await fetch(url('forks.json')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const fuel = await fetch(url('fuel.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
   const tunnels = await fetch(url('tunnels.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
   const [raw, demBuf, ground, far] = await Promise.all([
     fetch(url('map.json')).then((r) => r.json()),
@@ -79,9 +88,10 @@ export async function loadWorld(): Promise<WorldData> {
     image('ground.jpg'),
     image('far.jpg'),
   ]);
+  usesPlateau = !!raw.plateau;
   return {
     ...parseMap(raw, demBuf),
     stores: storesRaw.map((s) => ({ kind: s[0], x: s[1], z: s[2], name: s[3], face: s[4] })),
-    ground, far, landmarks, tolls, tunnels,
+    ground, far, landmarks, tolls, forks, fuel, tunnels,
   };
 }

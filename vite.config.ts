@@ -27,7 +27,7 @@ function placeDownload(): Plugin {
       child.on('error', failed); // python itself could not be started
       child.on('close', (code) => {
         if (code === 0) return done();
-        if (errors.includes('NOROADS')) return failed(new Error('この場所には車の走れる道がありません。別の場所を選んでください。'));
+        if (errors.includes('NOROADS')) return failed(new Error('この場所には道も歩道もありません。別の場所を選んでください。'));
         failed(new Error(errors.trim().split('\n').pop() || `${script} が終了コード ${code} で止まりました`));
       });
     });
@@ -50,7 +50,7 @@ function placeDownload(): Plugin {
   const nameOf = async (lat: number, lon: number) => {
     let at = await addressAt(lat, lon);
     // the middle of the square may be water (a harbour, a river): look further and further around it
-    for (let r = 300; !at && r <= 900; r += 300)
+    for (let r = 300; !at && r <= 1500; r += 300)
       for (let k = 0; !at && k < 8; k++)
         at = await addressAt(lat + (r * Math.cos((k * Math.PI) / 4)) / 110920, lon + (r * Math.sin((k * Math.PI) / 4)) / (111320 * Math.cos((lat * Math.PI) / 180)));
     const town = at?.lv01Nm && at.lv01Nm !== '－' ? String(at.lv01Nm) : '';
@@ -62,6 +62,81 @@ function placeDownload(): Plugin {
     name: 'place-download',
     apply: 'serve',
     configureServer(server) {
+      // the buildings of a saved map replaced by those of PLATEAU, asked for in the editor
+      server.middlewares.use('/__places/plateau', (req, res) => {
+        const fail = (code: number, message: string) => {
+          res.statusCode = code;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end(message);
+        };
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return fail(405, 'POST JSON only');
+        if (origin && new URL(origin).host !== req.headers.host) return fail(403, 'cross-origin');
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', async () => {
+          try {
+            const { id } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (typeof id !== 'string' || !PLACE_ID.test(id)) return fail(400, 'unknown map');
+            if (busy) return fail(409, 'ほかの地図を取得中です。終わってからもう一度試してください。');
+            busy = true;
+            try {
+              log(`PLATEAU を適用 ${id}`);
+              await python('fetch_plateau.py', id);
+            } finally {
+              busy = false;
+            }
+            res.end('ok');
+          } catch (err) {
+            fail(500, err instanceof Error ? err.message : String(err));
+          }
+        });
+      });
+      // what is kept beside a saved map, fetched again: asked for in the editor. map.json and stores.json, which
+      // the editor changes, are left alone; the files as they were are kept in map_backups/<id>/before_update/
+      server.middlewares.use('/__places/update', (req, res) => {
+        const fail = (code: number, message: string) => {
+          res.statusCode = code;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end(message);
+        };
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return fail(405, 'POST JSON only');
+        if (origin && new URL(origin).host !== req.headers.host) return fail(403, 'cross-origin');
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', async () => {
+          try {
+            const { id } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (typeof id !== 'string' || !PLACE_ID.test(id) || !existsSync(path(`./public/maps/${id}/map.json`))) return fail(400, 'unknown map');
+            if (busy) return fail(409, 'ほかの地図を取得中です。終わってからもう一度試してください。');
+            busy = true;
+            const failed: string[] = [];
+            try {
+              log(`追加データを更新 ${id}`);
+              mkdirSync(path(`./map_backups/${id}/before_update`), { recursive: true });
+              for (const [what, script, file] of [
+                ['料金所', 'fetch_tolls.py', 'tolls.json'],
+                ['分岐の行き先', 'fetch_forks.py', 'forks.json'],
+                ['ガソリンスタンド', 'fetch_fuel.py', 'fuel.json'],
+                ['トンネル', 'fetch_tunnels.py', 'tunnels.json'],
+                ['施設', 'fetch_spots.py', 'spots.json'],
+              ]) {
+                const from = path(`./public/maps/${id}/${file}`);
+                if (existsSync(from)) copyFileSync(from, path(`./map_backups/${id}/before_update/${file}`));
+                log(`${what}を取得中`);
+                await python(script, id).catch(() => failed.push(what));
+              }
+            } finally {
+              busy = false;
+            }
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ failed }));
+          } catch (err) {
+            fail(500, err instanceof Error ? err.message : String(err));
+          }
+        });
+      });
       server.middlewares.use('/__places/add', (req, res) => {
         const fail = (code: number, message: string) => {
           res.statusCode = code;
@@ -93,6 +168,8 @@ function placeDownload(): Plugin {
                 await python('fetch_stores.py', id).catch(() => log('店舗は取得できませんでした（店なしで続けます）'));
                 log('料金所を取得中');
                 await python('fetch_tolls.py', id).catch(() => log('料金所は取得できませんでした（料金所なしで続けます）'));
+                await python('fetch_forks.py', id).catch(() => log('分岐の行き先は取得できませんでした（案内標識なしで続けます）'));
+                await python('fetch_fuel.py', id).catch(() => log('ガソリンスタンドは取得できませんでした（なしで続けます）'));
                 log('トンネルを取得中');
                 await python('fetch_tunnels.py', id).catch(() => log('トンネルは取得できませんでした（トンネルなしで続けます）'));
                 log('施設を取得中');
@@ -146,7 +223,7 @@ function mapEditorSave(): Plugin {
             const cell = new URL(req.url ?? '', 'http://x').searchParams.get('cell') ?? '';
             if (!PLACE_ID.test(cell)) return fail(400, 'unknown map');
             const data = `./public/maps/${cell}/`;
-            const { buildings, green, water, bare, stores, nodes, edges, base, waterBase, bareBase, models, landmarks } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const { buildings, green, water, bare, stores, nodes, edges, base, waterBase, bareBase, models, landmarks, plateau } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             const valid =
               Array.isArray(buildings) && buildings.every((b) => Number.isFinite(b[0]) && isOutline(b[1])) &&
               Array.isArray(green) && green.every(isOutline) &&
@@ -183,6 +260,9 @@ function mapEditorSave(): Plugin {
               map.nodes = nodes;
               map.edges = edges;
             }
+            // edits read from a file bring along whether their buildings are PLATEAU's; a plain save leaves the note be
+            if (plateau === null) delete map.plateau;
+            else if (typeof plateau === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(plateau)) map.plateau = plateau;
             writeFileSync(file, JSON.stringify({ ...map, buildings, green, water, bare }));
             writeFileSync(path(data + 'stores.json'), JSON.stringify(stores));
             // no file for a map that never had a model

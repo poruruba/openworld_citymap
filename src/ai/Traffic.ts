@@ -149,6 +149,7 @@ export class Traffic {
   }
 
   private spawnTraffic(initial: boolean, reuse?: Vehicle) {
+    if (!this.game.city.aiEdges.length) return; // no road for cars on this map
     const r: Route = reuse?.ai ?? this.newRoute();
     // a car being moved must leave where it is now: if no spot near the player turns up, anywhere out of sight will do
     const s = this.pickSpawn(initial ? 25 : 110, initial ? 420 : 300, r) ?? (reuse ? this.pickSpawn(110, 2000, r) : null);

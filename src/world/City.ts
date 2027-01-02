@@ -9,6 +9,8 @@ import { BOUND, mulberry32 } from '../config';
 import { CollisionWorld } from './Collision';
 import { WorldData, Edge, terrainHeight } from './WorldData';
 import { Stores } from './Stores';
+import { buildForks } from './Forks';
+import { buildFuel, claimFuel } from './Fuel';
 import { buildTolls } from './Tolls';
 import { addTunnels, buildTunnels, type Tunnels } from './tunnels';
 import { Railway, layLines } from './Railway';
@@ -111,6 +113,8 @@ export class City {
   private roads: RoadIndex;
   private lanes = new Map<number, Float32Array>();
   readonly aiEdges: Edge[];
+  /** False on a map of footpaths only: no car is put there. */
+  readonly hasCarRoads: boolean;
   readonly tunnels: Tunnels | null = null;
   buildingCount = 0;
 
@@ -119,6 +123,7 @@ export class City {
     BOUND.x = data.hx - 1;
     BOUND.z = data.hz - 1;
     this.aiEdges = data.edges.filter((e) => e.ai && e.len > 12);
+    this.hasCarRoads = data.edges.some((e) => e.car);
     const rng = mulberry32(20261110);
     const col = new THREE.Color();
     const white = new THREE.Color(1, 1, 1);
@@ -217,7 +222,16 @@ export class City {
     this.roads = new RoadIndex(data);
     buildRoads({ data, index: this.roads, collision: this.collision, group: this.group, rng, cutTerrain: cutTerrain! });
     terrainGeo!.computeVertexNormals(); // after the road cuttings
-    if (this.tunnels) buildTunnels(this.tunnels, data, terrainGeo!, this.collision, this.group);
+    if (this.tunnels)
+      buildTunnels(this.tunnels, data, terrainGeo!, this.collision, this.group, (x, z, y) => {
+        const hit = this.nearestRoad(x, z, (e) => e.car && !e.tunnel, 14);
+        if (!hit || hit.dist > hit.edge.w / 2 + 2) return null;
+        const surface = this.roadHeight(x, z, y + 4.8);
+        return surface > y + 2 ? surface : null; // lower than that is the same road, not one passing over
+      });
+
+    // before the buildings are made: a filling station takes the place of the one mapped there
+    const stations = claimFuel(data);
 
     // ---------- buildings: extruded real footprints
     const styles = [0, 1, 2, 3].map((s) => facade(s, rng));
@@ -395,6 +409,8 @@ export class City {
     this.stores = new Stores(data, this);
     this.group.add(this.stores.group);
     this.group.add(buildTolls(data, this));
+    this.group.add(buildForks(data, this));
+    this.group.add(buildFuel(stations, this));
     this.railway = new Railway(lines, this);
     this.group.add(this.railway.group);
 
@@ -589,15 +605,20 @@ export class City {
     return this.roads.covers(x, z, y, -1, true, 0.1, 3);
   }
 
-  /** A point on the carriageway near (x,z): used for mission targets and parked vehicles. */
+  /** A point on the carriageway near (x,z), or on a path where the map has no road for cars. */
   roadSpot(x: number, z: number) {
-    const h = this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel && e.k <= 4) ?? this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel, 2000)!;
+    const h =
+      this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel && e.k <= 4) ??
+      this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel, 2000) ??
+      this.nearestRoad(x, z, (e) => !e.motorway && !e.tunnel, 3000)!;
     return { x: h.x, z: h.z, heading: Math.atan2(h.dx, h.dz), hit: h };
   }
 
   /** A walkable spot beside a road near (x,z), clear of buildings: used for markers, pickups and spawns. */
   sideSpot(x: number, z: number, extra = 1.6) {
     const h = this.roadSpot(x, z).hit;
+    // on a path itself: beside it may be a cliff or the sea
+    if (!h.edge.car) return { x: h.x, z: h.z, heading: Math.atan2(h.dx, h.dz) };
     for (const side of [1, -1])
       for (const off of [h.edge.w / 2 + extra, h.edge.w / 2 + 0.3, h.edge.w / 2 - 1]) {
         const px = h.x + h.dz * side * off, pz = h.z - h.dx * side * off;

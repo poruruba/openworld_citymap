@@ -67,7 +67,10 @@ export function initFields() {
   kindSelect.onchange = () => {
     const kind = kindSelect.value;
     kindSelect.blur();
-    if (ed.mode !== 'select' || ed.selected?.layer !== 'store') return void (ed.newKind = kind);
+    if (ed.mode !== 'select' || ed.selected?.layer !== 'store') {
+      ed.newKind = kind;
+      return refresh();
+    }
     const before = items.store[ed.selected.index] as Store;
     // the branch name belonged to the old chain
     if (before.kind !== kind) commit('store', ed.selected.index, before, { ...before, kind, name: '' });

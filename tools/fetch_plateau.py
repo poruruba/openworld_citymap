@@ -2,12 +2,13 @@
 
 Source: PLATEAU (Project PLATEAU, Ministry of Land, Infrastructure, Transport and Tourism), LOD1-level data only.
 Only cities that have published their models are covered. Downloads are cached in tools/.cache/plateau/.
-The buildings as they were before the first run are kept in map_backups/<id>/before_plateau/.
+Where PLATEAU has no building at all (outside the cities that published), those of the map stay.
+The map as it was is kept in map_backups/<id>/before_plateau/, and map.json notes the date under "plateau".
 A map changed this way has to credit PLATEAU wherever it is shown or passed on.
 
 Run:  python tools/fetch_plateau.py <map id>   (a map that has been downloaded already)
 """
-import json, math, os, shutil, sys
+import datetime, json, math, os, shutil, sys
 import xml.etree.ElementTree as ET
 import requests
 
@@ -114,12 +115,41 @@ def on_road(buildings, edges):
     return dropped
 
 
+NEAR = 60.0  # metres: a building with no PLATEAU building this close is where PLATEAU has no data
+
+
+def not_covered(old, found):
+    """Those of `old` ([height, flat outline]) that no PLATEAU footprint stands for."""
+    centre = lambda p: (sum(q[0] for q in p) / len(p), sum(q[1] for q in p) / len(p))
+    centres, shapes = {}, {}
+    for _, p in found:
+        x, z = centre(p)
+        centres.setdefault((int(x // NEAR), int(z // NEAR)), []).append((x, z))
+        xs, zs = [q[0] for q in p], [q[1] for q in p]
+        for i in range(int(min(xs) // NEAR), int(max(xs) // NEAR) + 1):
+            for j in range(int(min(zs) // NEAR), int(max(zs) // NEAR) + 1):
+                shapes.setdefault((i, j), []).append(p)
+    kept = []
+    for h, flat in old:
+        p = [(flat[i] / 10, flat[i + 1] / 10) for i in range(0, len(flat), 2)]
+        x, z = centre(p)
+        i, j = int(x // NEAR), int(z // NEAR)
+        around = [c for a in (-1, 0, 1) for b in (-1, 0, 1) for c in centres.get((i + a, j + b), [])]
+        if any(math.hypot(x - cx, z - cz) <= NEAR or pip(cx, cz, p) for cx, cz in around):
+            continue
+        if not any(pip(x, z, g) for g in shapes.get((i, j), [])):
+            kept.append([h, flat])
+    return kept
+
+
 def main():
     file = os.path.join(OUT, 'map.json')
     if not os.path.exists(file):
         sys.exit('この地図はまだダウンロードされていません')
     with open(file, encoding='utf-8') as f:
         data = json.load(f)
+    if data.get('plateau'):
+        sys.exit('この地図には PLATEAU を適用済みです')
     lat0, lon0 = data['origin']
     hx, hz, m_lat, m_lon = data['hx'], data['hz'], data['mLat'], data['mLon']
     os.makedirs(CACHE, exist_ok=True)
@@ -150,12 +180,14 @@ def main():
     if not kept:
         sys.exit('建物が 1 つも得られなかったので、地図は変えていません')
 
+    # the map as it is now is what to go back to; an earlier copy (of a map since downloaded again) is set aside
     backup = os.path.join(ROOT, 'map_backups', ID, 'before_plateau')
-    if not os.path.exists(os.path.join(backup, 'map.json')):
-        os.makedirs(backup, exist_ok=True)
-        shutil.copy(file, backup)
-    with open(os.path.join(backup, 'map.json'), encoding='utf-8') as f:
-        old = json.load(f)['buildings']
+    os.makedirs(backup, exist_ok=True)
+    saved = os.path.join(backup, 'map.json')
+    if os.path.exists(saved):
+        os.replace(saved, os.path.join(backup, 'map.previous.json'))
+    shutil.copy(file, saved)
+    old = data['buildings']
 
     # Where a PLATEAU building had to go because a road runs through it (station complexes, bridging blocks),
     # keep what the map had there before, which was drawn clear of the roads.
@@ -169,11 +201,15 @@ def main():
             restored.append([h, flat])
 
     before = len(data['buildings'])
-    data['buildings'] = [[round(h * 10), [round(v * 10) for q in p for v in q]] for h, p in kept] + restored
+    outside = not_covered(old, found)
+    taken = {tuple(flat) for _, flat in restored}
+    outside = [b for b in outside if tuple(b[1]) not in taken]
+    data['buildings'] = [[round(h * 10), [round(v * 10) for q in p for v in q]] for h, p in kept] + restored + outside
+    data['plateau'] = datetime.date.today().isoformat()
     data['named'] = []
     with open(file, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
-    print(f'buildings {before} -> {len(data["buildings"])} (on roads {len(dropped)}, kept from before {len(restored)}), '
+    print(f'buildings {before} -> {len(data["buildings"])} (on roads {len(dropped)}, kept from before {len(restored)}, outside PLATEAU {len(outside)}), '
           f'tallest {max(h for h, _ in kept)} m, map.json {os.path.getsize(file) // 1024} KB')
 
 

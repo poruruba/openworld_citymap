@@ -628,16 +628,97 @@ function smoothExpressways(data: WorldData, ground: (x: number, z: number) => nu
   // half cut, half fill; the bridges stay as high as they were
   const cut = spread(y, false), fill = spread(y, true), bridge = spread(y.map((h, v) => (h - floor[v] > 1 ? h : -Infinity)), true);
   for (let v = 0; v < y.length; v++) y[v] = hold(v, Math.max(bridge[v], (cut[v] + fill[v]) / 2));
-  for (let pass = 0; pass < SMOOTHING; pass++)
+  const smooth = () => {
     for (let v = 0; v < y.length; v++) {
       if (fixed.has(v) || !links[v].length) continue;
       let sum = 0;
       for (const [w] of links[v]) sum += y[w];
       y[v] = hold(v, (y[v] + sum / links[v].length) / 2);
     }
+  };
+  for (let pass = 0; pass < SMOOTHING; pass++) smooth();
+  // carriageways that lie over one another side by side are one surface: bring them to one height
+  const pairs = sideBySide(chains, y);
+  // but not lower over a tunnel: the ground dug away with it would leave the road beneath no cover (tunnels.ts)
+  const keep = overTunnels(data, chains, y);
+  const move = (v: number, by: number) => {
+    if (!fixed.has(v)) y[v] = Math.max(hold(v, y[v] + by), keep.get(v) ?? -Infinity);
+  };
+  for (let pass = 0; pairs.length && pass < SMOOTHING; pass++) {
+    smooth();
+    for (const [v, h] of keep) y[v] = Math.max(y[v], h);
+    for (const { v, a, b, t } of pairs) {
+      const diff = y[a] * (1 - t) + y[b] * t - y[v];
+      move(v, diff / 2);
+      move(a, (-diff / 2) * (1 - t));
+      move(b, (-diff / 2) * t);
+    }
+  }
 
   for (const { e, ids } of chains) e.deck = { step: e.len / (ids.length - 1), y: Float32Array.from(ids, (v) => y[v]) };
   carve(data, ground, set);
+}
+
+/** The samples near a tunnel, with their heights. */
+function overTunnels(data: WorldData, chains: { e: Edge; ids: number[] }[], y: number[]) {
+  const REACH = 12; // the road above it, and what lies beside that
+  const keep = new Map<number, number>();
+  const segs = (data.tunnels ?? []).flatMap(([, , , , p]) => Array.from({ length: p.length / 2 - 1 }, (_v, i) => p.slice(i * 2, i * 2 + 4).map((v) => v / 10)));
+  if (segs.length)
+    for (const { e, ids } of chains) {
+      const step = e.len / (ids.length - 1);
+      ids.forEach((v, i) => {
+        const [x, z] = pointAlong(e, i * step);
+        if (segs.some(([ax, az, bx, bz]) => Math.hypot(x - ax - (bx - ax) * segmentT(x, z, ax, az, bx - ax, bz - az), z - az - (bz - az) * segmentT(x, z, ax, az, bx - ax, bz - az)) < REACH)) keep.set(v, y[v]);
+      });
+    }
+  return keep;
+}
+
+const APART = 3; // carriageways this far apart in height pass one above the other, and stay so
+
+/**
+ * Where the surfaces of two nearly parallel carriageways overlap: each sample of one, with the stretch of the other
+ * (samples a to b, at t along it) it lies beside.
+ */
+function sideBySide(chains: { e: Edge; ids: number[] }[], y: number[]) {
+  const CELL = 24;
+  const segs: { e: Edge; a: number; b: number; x: number; z: number; dx: number; dz: number; l: number }[] = [];
+  const grid = new Map<string, number[]>();
+  for (const { e, ids } of chains) {
+    const step = e.len / (ids.length - 1);
+    for (let i = 0; i + 1 < ids.length; i++) {
+      const [x, z] = pointAlong(e, i * step), [x2, z2] = pointAlong(e, (i + 1) * step);
+      const l = Math.hypot(x2 - x, z2 - z);
+      if (l < 0.01) continue;
+      const key = `${Math.floor((x + x2) / 2 / CELL)},${Math.floor((z + z2) / 2 / CELL)}`;
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key)!.push(segs.length);
+      segs.push({ e, a: ids[i], b: ids[i + 1], x, z, dx: (x2 - x) / l, dz: (z2 - z) / l, l });
+    }
+  }
+  const pairs: { v: number; a: number; b: number; t: number }[] = [];
+  for (const { e, ids } of chains) {
+    const step = e.len / (ids.length - 1);
+    ids.forEach((v, i) => {
+      const [x, z] = pointAlong(e, i * step), [px, pz] = pointAlong(e, Math.max(0, i * step - 1)), [qx, qz] = pointAlong(e, Math.min(e.len, i * step + 1));
+      const len = Math.hypot(qx - px, qz - pz) || 1, hx = (qx - px) / len, hz = (qz - pz) / len;
+      const near = new Map<Edge, { d: number; a: number; b: number; t: number }>(); // the closest stretch of each road
+      const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+      for (let gx = cx - 1; gx <= cx + 1; gx++)
+        for (let gz = cz - 1; gz <= cz + 1; gz++)
+          for (const k of grid.get(`${gx},${gz}`) ?? []) {
+            const s = segs[k];
+            if (s.e === e || s.a === v || s.b === v || Math.abs(hx * s.dx + hz * s.dz) < 0.85) continue;
+            const t = ((x - s.x) * s.dx + (z - s.z) * s.dz) / s.l;
+            if (t < 0 || t > 1) continue; // abreast of it, not ahead or behind
+            const d = Math.abs((x - s.x) * s.dz - (z - s.z) * s.dx);
+            if (d < (e.w + s.e.w) / 2 + 0.3 && d < (near.get(s.e)?.d ?? Infinity)) near.set(s.e, { d, a: s.a, b: s.b, t });
+          }
+      for (const { a, b, t } of near.values()) if (Math.abs(y[a] * (1 - t) + y[b] * t - y[v]) < APART) pairs.push({ v, a, b, t });
+    });
+  }
+  return pairs;
 }
 
 const BANK = 1.2; // rise per metre of the sides of a cutting

@@ -6,6 +6,7 @@ import { canvas, ed, items, nodes, undoStack, view, photo, clone, dirty, type Po
 import { refresh, status } from './panel';
 import { listModels } from './models';
 import { draw } from './draw';
+import { showPlateau } from './plateau';
 
 let fileRoads = 0; // roads in the file as last read or written: a save from an out-of-date page is refused
 let fileWater = 0; // water outlines in the file, to notice that it was changed under this page
@@ -84,6 +85,7 @@ export async function load() {
   fileWater = items.water.length;
   fileBare = items.bare.length;
   ed.loaded = true;
+  showPlateau(map.plateau);
   view.scale = Math.min(canvas.clientWidth / (ed.half.x * 2), canvas.clientHeight / (ed.half.z * 2)) * 0.95;
   status(`読み込みました。\n建物 ${items.building.length} ・ 緑地 ${items.green.length} ・ 水面 ${items.water.length} ・ 更地 ${items.bare.length} ・ 店 ${items.store.length}`);
   refresh();
