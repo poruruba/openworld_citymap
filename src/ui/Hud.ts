@@ -1,5 +1,6 @@
 import { IS_IOS, LOW_MEM_DEVICE } from '../engine';
 import { City } from '../world/City';
+import { usesPlateau } from '../world/WorldData';
 import { CELL_ID, CELL_NAME, cellUrl } from '../world/cells';
 import { openJapanPicker } from './japanPicker';
 import { DISTANCES, addCourse, courseName, goToStart, length, loadCourses, randomCourse, saveCourses, setActive } from '../world/courses';
@@ -68,7 +69,9 @@ type GraphicsChoice = { level: () => GraphicsLevel; set: (l: GraphicsLevel) => v
 function controlsHtml() {
   return (
     '<div class="keys">' + CONTROLS.map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('') + '</div>' +
-    '<div class="credits">地図データ © OpenStreetMap contributors ／ 航空写真・標高: 国土地理院（地理院タイル）</div>'
+    '<div class="credits">地図データ © OpenStreetMap contributors ／ 航空写真・標高: 国土地理院（地理院タイル）' +
+    (usesPlateau ? ' ／ 建物: 国土交通省 PLATEAU を加工して作成' : '') +
+    '</div>'
   );
 }
 // the drawing engine can only be chosen on the title screen (`engines`): changing it loads the page again

@@ -28,6 +28,7 @@ import { initModels, openModels } from './models';
 import { initPhoto } from './photo';
 import { load, save } from './file';
 import { initTransfer } from './transfer';
+import { initPlateau } from './plateau';
 import { draw } from './draw';
 
 // with no map at all, the game's first screen is where one is got
@@ -43,6 +44,7 @@ initKeyboard();
 initModels();
 initPhoto();
 initTransfer();
+initPlateau();
 
 for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-mode]')) b.onclick = () => (b.dataset.mode === 'model' ? openModels() : setMode(b.dataset.mode as Mode));
 for (const c of document.querySelectorAll<HTMLInputElement>('[data-layer]'))

@@ -192,6 +192,7 @@ export class Game {
   /** The one car left standing: something to drive off in from the starting point. */
   private spawnStarterCar() {
     const h = this.city.roadSpot(this.spawnPoint.x, this.spawnPoint.z).hit, off = h.edge.w / 2 - 1.2;
+    if (!h.edge.car) return; // a map of footpaths only: on foot
     this.addVehicle('prius', h.x + h.dz * off, h.z - h.dx * off, Math.atan2(h.dx, h.dz), 0xd9dde2);
   }
 
@@ -214,7 +215,7 @@ export class Game {
     this.hud.setVisible(true);
     this.state = 'playing';
     this.enterFullscreen();
-    this.hud.notify(`ようこそ、${CELL_NAME}へ。<b>E</b> で車に乗れます。`);
+    this.hud.notify(`ようこそ、${CELL_NAME}へ。` + (this.city.aiEdges.length ? '<b>E</b> で車に乗れます。' : ''));
   }
   private toggleMap() {
     const open = !this.hud.mapOpen, p = this.player, riding = this.heli ?? p.vehicle;
@@ -301,6 +302,13 @@ export class Game {
     // the same spot on the ground, only just inside; off the roads it stays there, only moved out of a building
     x = clamp(x, 3 - BOUND.x, BOUND.x - 3);
     z = clamp(z, 3 - BOUND.z, BOUND.z - 3);
+    // driving into a map without a road for cars: the car stays behind, and one walks on from the nearest path
+    if (mode === 'car' && !this.city.hasCarRoads) {
+      ({ x, z } = this.city.sideSpot(x, z));
+      mode = 'foot';
+      road = undefined;
+      this.hud.notify('この先に車の走れる道はありません。車を降りて歩きます。');
+    }
     // coming along a road: on to it again (the two maps need not agree to the metre), and on to the same level
     const spot = road === undefined || mode === 'air' ? null : this.city.roadArrival(x, z, mode === 'car', road);
     if (spot) ({ x, z } = spot);

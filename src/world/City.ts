@@ -111,6 +111,8 @@ export class City {
   private roads: RoadIndex;
   private lanes = new Map<number, Float32Array>();
   readonly aiEdges: Edge[];
+  /** False on a map of footpaths only: no car is put there. */
+  readonly hasCarRoads: boolean;
   readonly tunnels: Tunnels | null = null;
   buildingCount = 0;
 
@@ -119,6 +121,7 @@ export class City {
     BOUND.x = data.hx - 1;
     BOUND.z = data.hz - 1;
     this.aiEdges = data.edges.filter((e) => e.ai && e.len > 12);
+    this.hasCarRoads = data.edges.some((e) => e.car);
     const rng = mulberry32(20261110);
     const col = new THREE.Color();
     const white = new THREE.Color(1, 1, 1);
@@ -589,15 +592,20 @@ export class City {
     return this.roads.covers(x, z, y, -1, true, 0.1, 3);
   }
 
-  /** A point on the carriageway near (x,z): used for mission targets and parked vehicles. */
+  /** A point on the carriageway near (x,z), or on a path where the map has no road for cars. */
   roadSpot(x: number, z: number) {
-    const h = this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel && e.k <= 4) ?? this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel, 2000)!;
+    const h =
+      this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel && e.k <= 4) ??
+      this.nearestRoad(x, z, (e) => e.car && !e.motorway && !e.tunnel, 2000) ??
+      this.nearestRoad(x, z, (e) => !e.motorway && !e.tunnel, 3000)!;
     return { x: h.x, z: h.z, heading: Math.atan2(h.dx, h.dz), hit: h };
   }
 
   /** A walkable spot beside a road near (x,z), clear of buildings: used for markers, pickups and spawns. */
   sideSpot(x: number, z: number, extra = 1.6) {
     const h = this.roadSpot(x, z).hit;
+    // on a path itself: beside it may be a cliff or the sea
+    if (!h.edge.car) return { x: h.x, z: h.z, heading: Math.atan2(h.dx, h.dz) };
     for (const side of [1, -1])
       for (const off of [h.edge.w / 2 + extra, h.edge.w / 2 + 0.3, h.edge.w / 2 - 1]) {
         const px = h.x + h.dz * side * off, pz = h.z - h.dx * side * off;

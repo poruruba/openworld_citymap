@@ -67,6 +67,9 @@ function image(name: string) {
   });
 }
 
+/** Whether the buildings of the map now loaded are from PLATEAU, which then has to be credited. */
+export let usesPlateau = false;
+
 export async function loadWorld(): Promise<WorldData> {
   // optional: a map baked without it simply has no chain stores
   const storesRaw: any[] = await fetch(url('stores.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
@@ -79,6 +82,7 @@ export async function loadWorld(): Promise<WorldData> {
     image('ground.jpg'),
     image('far.jpg'),
   ]);
+  usesPlateau = !!raw.plateau;
   return {
     ...parseMap(raw, demBuf),
     stores: storesRaw.map((s) => ({ kind: s[0], x: s[1], z: s[2], name: s[3], face: s[4] })),

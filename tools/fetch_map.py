@@ -296,6 +296,10 @@ def sea_rings(ways, nodes):
         if c[0] == c[-1] and all(inside(p) for p in pts):
             islands.append(pts[:-1])
             continue
+        if c[0] == c[-1]:
+            # an island over the edge: begin outside, or the shore is left in two loose ends and counts as broken
+            k = next((i for i, p in enumerate(pts) if not inside(p)), 0)
+            pts = pts[k:-1] + pts[:k + 1]
         cur = None
         for a, b in zip(pts, pts[1:]):
             part = cut(a, b)
@@ -582,8 +586,8 @@ def main():
                 ends = [nid(seg[i]) if i is not None else new_node(q) for i, q in (part[0], part[-1])]
                 edges.append({'a': ends[0], 'b': ends[1], 'k': cls, 'w': width, 'car': car, 'ai': ai, 'o': oneway, 'br': bridge, 'p': pts})
 
-    if not any(e['car'] and e['k'] != 7 for e in edges):
-        sys.exit('NOROADS')  # the game needs a road to start on
+    if not any(e['k'] != 7 for e in edges):
+        sys.exit('NOROADS')  # the game needs a road or a path to start on (a map without cars is walked)
 
     # ---- drop buildings that sit on a carriageway (station decks, mapping offsets)
     cell = 24.0

@@ -22,6 +22,7 @@ interface EditFile {
   models: { file: string }[];
   landmarks: any[] | null;
   modelFiles: Record<string, string>; // placed models' GLB files, base64
+  plateau?: string | null; // when PLATEAU was applied to these buildings; not in files written before this was noted
 }
 
 /** A file of a map (or of public/), null if there is none. */
@@ -63,6 +64,7 @@ async function exportEdits() {
     models,
     landmarks: await json(dir + 'landmarks.json'),
     modelFiles,
+    plateau: map.plateau ?? null,
   };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: 'application/json' }));
@@ -104,6 +106,7 @@ async function importEdits(file: File) {
       stores: data.stores,
       models: data.models,
       landmarks: data.landmarks ?? undefined,
+      plateau: data.plateau,
     }),
   });
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
