@@ -20,6 +20,8 @@ export const STORE_KINDS: [string, string][] = [
   ['mufg', '三菱UFJ銀行'], ['resona', 'りそな銀行'], ['mizuho', 'みずほ銀行'], ['smbc', '三井住友銀行'],
   ['kansaimirai', '関西みらい銀行'], ['post', '郵便局'],
   ['yellowhat', 'イエローハット'], ['autobacs', 'オートバックス'],
+  // filling stations: built by src/world/Fuel.ts
+  ['gs', 'ガソリンスタンド'],
 ];
 export const kindName = (k: string) => STORE_KINDS.find(([id]) => id === k)?.[1] ?? k;
 

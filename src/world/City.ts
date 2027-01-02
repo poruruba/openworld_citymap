@@ -10,6 +10,7 @@ import { CollisionWorld } from './Collision';
 import { WorldData, Edge, terrainHeight } from './WorldData';
 import { Stores } from './Stores';
 import { buildForks } from './Forks';
+import { buildFuel, claimFuel } from './Fuel';
 import { buildTolls } from './Tolls';
 import { addTunnels, buildTunnels, type Tunnels } from './tunnels';
 import { Railway, layLines } from './Railway';
@@ -229,6 +230,9 @@ export class City {
         return surface > y + 2 ? surface : null; // lower than that is the same road, not one passing over
       });
 
+    // before the buildings are made: a filling station takes the place of the one mapped there
+    const stations = claimFuel(data);
+
     // ---------- buildings: extruded real footprints
     const styles = [0, 1, 2, 3].map((s) => facade(s, rng));
     const wallB = styles.map(() => new GeoBuilder());
@@ -406,6 +410,7 @@ export class City {
     this.group.add(this.stores.group);
     this.group.add(buildTolls(data, this));
     this.group.add(buildForks(data, this));
+    this.group.add(buildFuel(stations, this));
     this.railway = new Railway(lines, this);
     this.group.add(this.railway.group);
 

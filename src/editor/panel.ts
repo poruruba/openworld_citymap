@@ -31,7 +31,9 @@ export function refresh() {
   input('height').value = String(building ? building.h : ed.newHeight);
   // the ringed store: picked in select mode, or the one just placed
   const store = picked<Store>('store');
-  $('face-row').hidden = !store && mode !== 'store';
+  // a filling station has no frontage to turn
+  const station = (store && mode === 'select' ? store.kind : ed.newKind) === 'gs';
+  $('face-row').hidden = station || (!store && mode !== 'store');
   // while placing, the kind list stays on what the next store will be
   $<HTMLSelectElement>('kind').value = store && mode === 'select' ? store.kind : ed.newKind;
   $<HTMLSelectElement>('face').value = store ? String(store.face ?? '') : ed.newFace;

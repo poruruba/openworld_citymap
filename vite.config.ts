@@ -92,6 +92,51 @@ function placeDownload(): Plugin {
           }
         });
       });
+      // what is kept beside a saved map, fetched again: asked for in the editor. map.json and stores.json, which
+      // the editor changes, are left alone; the files as they were are kept in map_backups/<id>/before_update/
+      server.middlewares.use('/__places/update', (req, res) => {
+        const fail = (code: number, message: string) => {
+          res.statusCode = code;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end(message);
+        };
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return fail(405, 'POST JSON only');
+        if (origin && new URL(origin).host !== req.headers.host) return fail(403, 'cross-origin');
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', async () => {
+          try {
+            const { id } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (typeof id !== 'string' || !PLACE_ID.test(id) || !existsSync(path(`./public/maps/${id}/map.json`))) return fail(400, 'unknown map');
+            if (busy) return fail(409, 'ほかの地図を取得中です。終わってからもう一度試してください。');
+            busy = true;
+            const failed: string[] = [];
+            try {
+              log(`追加データを更新 ${id}`);
+              mkdirSync(path(`./map_backups/${id}/before_update`), { recursive: true });
+              for (const [what, script, file] of [
+                ['料金所', 'fetch_tolls.py', 'tolls.json'],
+                ['分岐の行き先', 'fetch_forks.py', 'forks.json'],
+                ['ガソリンスタンド', 'fetch_fuel.py', 'fuel.json'],
+                ['トンネル', 'fetch_tunnels.py', 'tunnels.json'],
+                ['施設', 'fetch_spots.py', 'spots.json'],
+              ]) {
+                const from = path(`./public/maps/${id}/${file}`);
+                if (existsSync(from)) copyFileSync(from, path(`./map_backups/${id}/before_update/${file}`));
+                log(`${what}を取得中`);
+                await python(script, id).catch(() => failed.push(what));
+              }
+            } finally {
+              busy = false;
+            }
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ failed }));
+          } catch (err) {
+            fail(500, err instanceof Error ? err.message : String(err));
+          }
+        });
+      });
       server.middlewares.use('/__places/add', (req, res) => {
         const fail = (code: number, message: string) => {
           res.statusCode = code;
@@ -124,6 +169,7 @@ function placeDownload(): Plugin {
                 log('料金所を取得中');
                 await python('fetch_tolls.py', id).catch(() => log('料金所は取得できませんでした（料金所なしで続けます）'));
                 await python('fetch_forks.py', id).catch(() => log('分岐の行き先は取得できませんでした（案内標識なしで続けます）'));
+                await python('fetch_fuel.py', id).catch(() => log('ガソリンスタンドは取得できませんでした（なしで続けます）'));
                 log('トンネルを取得中');
                 await python('fetch_tunnels.py', id).catch(() => log('トンネルは取得できませんでした（トンネルなしで続けます）'));
                 log('施設を取得中');

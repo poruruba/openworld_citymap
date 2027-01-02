@@ -40,8 +40,8 @@
       #progress[hidden] { display: none; }
       #bar { width: 100%; }
       #model-name { margin-top: 6px; color: #aab4c8; font-size: 12px; overflow-wrap: anywhere; }
-      #plateau-wait { white-space: pre-line; text-align: center; color: inherit; background: #1a2030; border: 1px solid #3d4a6a; border-radius: 10px; padding: 24px; }
-      #plateau-wait::backdrop { background: rgba(0, 0, 0, 0.6); }
+      #plateau-wait, #update-wait { white-space: pre-line; text-align: center; color: inherit; background: #1a2030; border: 1px solid #3d4a6a; border-radius: 10px; padding: 24px; }
+      #plateau-wait::backdrop, #update-wait::backdrop { background: rgba(0, 0, 0, 0.6); }
       #models { padding: 14px; color: inherit; background: #1a2030; border: 1px solid #3d4a6a; border-radius: 10px; }
       #models::backdrop { background: rgba(0, 0, 0, 0.6); }
       #models h1 { margin-bottom: 10px; }
@@ -86,6 +86,9 @@
         <button id="plateau" disabled>PLATEAU を適用</button>
       </div>
       <div id="plateau-note" class="help"></div>
+      <div class="row" style="margin-top: 6px">
+        <button id="update-data" title="料金所・分岐の行き先・ガソリンスタンド・トンネル・施設を取り直します。編集した道や建物、お店は変わりません。">追加データを更新</button>
+      </div>
 
       <h2>操作モード</h2>
       <div class="row" id="modes">
@@ -194,6 +197,8 @@
 <b>Ctrl+S</b>: 保存
 <b>Ctrl+Z / Ctrl+Y</b>: 戻す / やり直す</div>
     </aside>
+    <dialog id="update-wait">追加データを取得しています…
+数分かかることがあります。このままお待ちください。</dialog>
     <dialog id="plateau-wait">PLATEAU の建物を取り込んでいます…
 数分かかることがあります。このままお待ちください。</dialog>
     <dialog id="models">
